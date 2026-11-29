@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**13:11 Android M6 本机 Node Agent/TUN/撤权回归**：专用 API 35 AVD 上 `MemberTunnelTunInstrumentedTest` 2/2 通过（系统 TUN TCP echo；启动探测期间撤权后 fail-closed 且停止后无继续探测）。该结果基于本机合成 Agent，AVD 已关闭；不覆盖 AWS 节点、真实 member profile、egress/revoke receipt，首发门不变。下一步核对 Android proof-bridge TLS 客户端与节点证书/HAProxy 配置，为新隔离诊断明确判别条件。
+
 **12:59 M6 live KMS signer + Node Agent TLS 1.3/HTTP/2/mTLS 本机验收**：opt-in live test 经 AWS KMS P-256 signer 驱动 Node Agent data-plane server，要求 client certificate 并通过 HTTP/2 `/healthz`（2.37s）；全 Node Agent race 234 项、vet/build 通过。只读 STS 有效，KMS key 当前 Enabled，所有匹配实验栈 DELETE_COMPLETE；未改云资源。它只关闭“真实 KMS signer 与本机 Agent mTLS/HTTP2 组合是否工作”的问题，不覆盖 Android Keystore、公网 HAProxy 或先前 EOF。下一步核对 Android TLS 客户端与真实节点证书/转发配置，先形成可证伪假设，再考虑隔离复测。
 
 **12:44 M6 本地 KMS-style TLS/HTTP2 bridge fixture**：fake in-memory KMS signer 经 `KMSNodeTLSIdentitySource` 驱动 Node Agent TLS 1.3/HTTP2 mTLS server，proof bridge SOCKS→echo 成功；Node Agent race 234 passed。该验证不包含真实 KMS API、Android Keystore 或公网上的 HAProxy ingress，不能覆盖此前 stage 8 EOF。下一步先比较实际 KMS certificate/provider 与隔离包、转发配置，判断是否有确切待修点后再安排隔离验证；不直接重建节点。
