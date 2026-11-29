@@ -245,7 +245,7 @@
 
 模块百分比只反映表内子门计数，不能相加作为总进度。完整放行清单和已验收项的边界以 PRD 开发进度和 §0.2.3 为准。
 
-### 0.4.1 当前四象限与依赖排程（2026-11-29 18:55）
+### 0.4.1 当前四象限与依赖排程（2026-11-29 19:09）
 
 按当前首发范围 Android + 网站/API 单服务商受控试点重排。AI 主动实现与验证、CI/设备耗时、外部负责人等待分开；未逐项计时的历史工作不补造工时或上线概率。
 
@@ -254,10 +254,10 @@
 | Q1 关键路径 | M6 远端 TLS EOF 已通过隔离复测定位出可操作的入口来源 `/32` 配置差异；正确 `/32` 后单 AVD TUN、出口 IP、非零 `confirmed_test` 撤权回执全部通过。Production/member gate 仍未通过。 | 用户/节点负责人提供真实 member profile、endpoint、CA/mTLS 注入/证书映射与匹配回执字段，并在设备窗口接入现有两台 Android；材料到位后先单机真实 member happy path，再双机复制身份拒绝、撤权/最终流量复核。AI 可先离线审查部署 trust mapping，不再重复已通过的 synthetic harness。 |
 | Q1 发布阻塞 | `android-release-candidate` owner reviewer/main-only 保护已通过只读预检；4 项签名 secrets 与 `XLB_ANDROID_RELEASE_API_BASE_URL` 仍缺，不能生成 signed candidate。 | 仓库所有者/发布凭据保管人经 GitHub Environment 受控配置名称对应的值；不得发聊天或写仓库。配置后 AI 可并行验证 preflight、签名候选摘要、APK 与 SBOM/provenance。 |
 | Q1 商业放行 | local/testing 支付链已完成；真实商户 sandbox、回调/对账契约、目标市场合规意见、staging/回滚窗口均未验收。 | 支付、合规、staging 负责人可并行准备契约/书面结论/环境窗口；分别由支付负责人、合规负责人、staging 负责人提供受控材料。未完成任一放行门不开放付费试点。 |
-| Q2 可并行准备 | 候选 preflight、sandbox ledger、CI、Node Agent fail-closed 和证据记录均有实现；当前 CI 另有 proofbridge integration test teardown race 正在修复，不是产品数据面缺陷。 | 完成 Android native test cleanup race 的主线 CI 后，只做有新证据驱动的离线工作；签名配置、商户/合规材料和节点准备可由不同负责人并行，源码集成仍按对应 gate 串行验收。 |
+| Q2 可并行准备 | 候选 preflight、sandbox ledger、CI、Node Agent fail-closed 和证据记录均有实现；Android proofbridge integration test teardown race 已由 `413754a` 修复并经 `46254722477`、`46255005614`、`46255497723` 三次主线 CI 通过。 | 不再重复修复/重跑该 race。可由凭据、支付/合规、staging 和节点负责人并行准备外部材料；材料到位后按依赖集成和执行相应验收，继续按 gate 逐项关闭。 |
 | Q3/Q4 延后 | 定期状态播报不是交付物；Windows/macOS/iOS 扩展、广泛抗审查伪装与非首发 UI 细节不缩短当前关键路径。 | 通过哨兵触发真实的下一项验收而非重复播报；后续平台与 Reality/uTLS 放入首发后路线，不写作已解决。 |
 
-**当前 Go/No-go**：不宣称上线或给出未经材料支撑的日期；主要剩余工期方差来自真实会员节点/设备、签名凭据、商户/合规和 staging 输入。AI 下一项可独立验收工作是让当前 hosted CI 恢复全绿；之后若外部材料未到，再按首发优先级寻找不重复且可离线关闭的缺口。
+**当前 Go/No-go**：不宣称上线或给出未经材料支撑的日期；主要剩余工期方差来自真实会员节点/设备、签名凭据、商户/合规和 staging 输入。当前 hosted CI `46255497723` 已通过，ADB 无在线设备，GitHub `android-release-candidate` Environment 的 secret/variable 名称清单均为空；无需重复运行这些状态检查。下一可独立验收点是外部配置/设备输入变化后运行 name-only preflight、双机 member profile 联验与签名候选检查；支付、合规和 staging 可由对应负责人并行推进。
 
 **M8 Windows 状态更正（2026-11-25）**：上方旧快照中“AppState 无 bridge supervisor/process handle”的描述已被本日实现取代：AppState 现在持有生命周期 supervisor，restore/login/logout 必须先 stop/reap，失败则阻止会话变更；fake-process 成功/失败回归已加入。Windows hosted run `45532748910` native tests 49/49、UI 6/6 与 MSVC build 全通过，一般 CI `45532748858` 全绿。生产 adapter、TUN/节点数据面仍未实现，bridge gate 仍关闭。
 
