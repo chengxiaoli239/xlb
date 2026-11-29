@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**12:14 M6 stage 8 最后复测与回收（未通过）**：同一窗口的 Android Debug 日志分到 stage 8（对端在 TLS/HTTP setup 前关闭），Node Agent journal 同时记 TLS handshake EOF；未见 signer/certificate/alert/dial/Agent rejection 子类。无 TUN egress/revoke/final-byte。TTL 已终止实例；精确栈 waiter 与 inventory 确认 CloudFormation/EC2/EBS/ENI/SG/Scheduler 全回收，AVD 和转发关闭。总放行仍 5/12。下一步先做本机 KMS TLS leaf + Android signer 的最小 fixture，未定位 server/client close 方之前不创建下一个节点。
+
 **11:50 M6 远端早关连接分类补齐（离线通过）**：stage 2 + Agent TLS EOF 仍留下 TCP dial、TLS peer verification、TLS alert 或 EOF 几类可能。新增 stage 8 EOF 分类和 peer cert/TLS alert/dial 分类；Node Agent race 233、JDK 21 Android Debug/AndroidTest/JVM/lint 通过。新阶段尚未远端执行。现有 `m6diag1` TTL 到 `04:05:28Z`；只更新 binary 并做最后一次同窗 AVD 复测，之后立即回收。
 
 **11:31 M6 stage 分类首轮远端回执（未通过）**：同一获批窗口 `xlb-lab-us-20261129-m6diag1` 为 `t3.small`、60 分钟、唯一 `/32` 入站；KMS-backed Node Agent mTLS `/healthz`=ok、Android runner 再度到 proof bridge 前置，但 remote CONNECT 仍 SOCKS `5`。新 Debug log 将失败分到 stage 2（Node TLS/transport），Node Agent journal 同时记录 TLS handshake EOF；活动会话 0/容量 3。没有 TUN egress/revoke/final-byte。追加 stage 4（Android Keystore signer callback failure）做细分后，本机 Node Agent race 227、proofbridge Go 8、JDK 21 Android build/JVM/lint 通过；stage 4 还未远端执行。窗口 TTL 到 04:05:28Z。下一步同一窗口仅跑一次 stage 4 版本定位，随后立即按回执回收。
