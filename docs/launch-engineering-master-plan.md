@@ -18,7 +18,7 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
-**18:54 Android proof bridge test teardown race 修复**：主线 CI `46253939692` 的 Android native job 曾在 proofbridge integration 的 `TempDir` 清理时偶发 peer-store 目录仍被写入。测试 cleanup 现在先 stop bridge manager、关闭 HTTP/2 server，再等待 Agent `ConnState` 全部进入 `StateClosed/StateHijacked`；本机同一 race 用例 100/100，proofbridge/debugprofile race 18/18、vet/build 通过。属于 test-only 稳定性修复，不增加 M6/首发放行门；下步核对修复提交 hosted CI。
+**18:58 Android proof bridge test teardown race 修复 + CI 复验**：修复提交 `413754a` 的 hosted CI `46254722477` 全部 jobs success。此前 Android native job 在 `TempDir` 清理时偶发 Node Agent peer-store 仍被 HTTP/2 `ConnState` 写入；cleanup 已改为先停止 bridge manager、关闭 server、等待连接关闭/disconnect。目标 race 用例本机 `-count=100` 全通过、相关 Go race/vet/build 通过。该修复只涉及 test fixture，不增加 M6/首发放行门；首发 5/12（42%）。
 
 **18:43 M6 远端 Android TUN/revoke 诊断验收**：首轮未通过定位到本机 direct egress 为 `170.178.173.10`，而临时安全组误设代理 egress `67.21.77.249/32`；切换为唯一 direct `/32` 后，同一单 AVD harness 通过，覆盖 Keystore proof、`confirmed_test` provisioning、TLS passthrough、TUN egress、非零最终用量和 revoke 关闭；Node status 返回 `0/3`。TCP 只采 SYN/FIN/RST 包头，Node→HAProxy→客户端的若干流先后关闭可见；不能据此声称生产断流或长期稳定。Node Lab 栈、EC2、卷、ENI、安全组、Scheduler、SSM sessions 均清理；账单最终结算未知。总门仍 5/12（42%）；双真机/真实会员 profile/生产 trust mapping 仍是 M6 放行缺口。
 
@@ -214,7 +214,7 @@
 | M10 智能路由 | 加权候选、熔断、SQLite CAS 健康仓库、默认关闭的健康命令（按未探测/最久未探测节点优先，受限批次可轮转）/条件 15 秒 scheduler/route filter、PHP opt-in HTTPS/mTLS transport 与 Go opt-in loopback TLS 1.3 listener 均有离线测试；新增 `isolated-test` runtime-config opt-in HTTPS canary executor，固定 HTTPS/443 target、显式 CA、无代理/redirect、响应有界且 challenge 字符串精确匹配；Go race tests 覆盖 mTLS probe listener→HTTPS canary，PHP transport 另有全链本机集成覆盖 PHP→Go Agent mTLS→本地 HTTPS canary；M10 profile 健康过滤、route version 发布/回滚、合成熔断恢复与不健康 canary 回退均有 Feature 测试 | executor 默认关闭，生产 runtime 不支持且保留 `503 probe_unavailable`；没有获批真实 canary URL/CA 或隔离节点运行，因此尚无真实健康观测，probe/route filter/scheduler 继续默认关闭，不能称稳定性/切换验收。后续需获批 canary 与节点身份后实测超时、证书失败、状态新鲜度及恢复；严格 peer profile 不变，D3 范围仍待决且不能绕过 peer revoke/provision/receipt |
 | M11 与 E0 工程基础 | GitHub Actions 覆盖 Web/API、PHP/API/Web/扩展测试、Go race/vet/build、mock-only ops 安全测试及 Android pinned NDK/Go 下 Debug APK/JVM/lint；候选来源 commit 校验、Environment 只读预检和候选下载后审核流程均已集成 | 本机 M11 smoke 不是生产容量门。`android-release-candidate` Environment 当前存在且 main-only；唯一 reviewer 可自审。Environment secrets/variables 名称列表为空，候选仍需正式签名密钥与 API origin。signed-candidate workflow 在 checkout 后只读预检必需配置，缺项只报名称；候选理由限制为非空、单行且不超过 256 字符，避免审核摘要多行注入；ops workflow 行为测试 4/4 覆盖输入映射、失败/成功输出和 reason 校验。未读取凭据值、未触发签名候选。正式签名候选、制品审查、staging/回滚、监控告警与成本预算仍缺 |
 
-### 0.1.1 受控首发进度量尺（2026-11-25）
+### 0.1.1 受控首发进度量尺（口径固定于 2026-11-25；状态复核 2026-11-29）
 
 首发范围按已确认的 **Android + 网站/API 单服务商受控试点**计算。总进度只按下列 12 个放行交付项计数，不折算为 AI 工时、日历进度或“已接近生产可用”。每项权重相同，只要退出条件未有对应证据就不计完成；范围变化时先修改清单与分母。
 
@@ -223,17 +223,17 @@
 | 1 | 首发范围与严格设备/回执/支付边界确认 | 已完成 | Android + 网站/API；不开放通用客户端严格限设备承诺，不以合成回执宣称真实断流 |
 | 2 | local/testing 网站/API 会员、权益、购买、退款链路 | 已完成 | Laravel 与 Web 测试及本地浏览器沙箱联验；不是真实支付 |
 | 3 | 两台 Android 当前安装的独立身份与 P-256 绑定 | 已完成 | ALT-AN00、VOG-AL10 沙箱身份记录；无需第三台手机 |
-| 4 | Android Keystore→proof bridge→Mihomo→系统 TUN 隔离链 | 已完成 | 专用 AVD、fake member API、合成 Agent；不外推真实节点 |
+| 4 | Android Keystore→proof bridge→Mihomo→系统 TUN 隔离链 | 已完成 | 本机 fake API/Agent AVD 与 2026-11-29 单 AVD 隔离 AWS TUN/revoke `confirmed_test` 均有回执；不外推真实 member profile 或生产节点 |
 | 5 | 首发代码矩阵、制品来源校验与候选审核准备 | 已完成 | 主线 `ccb3f2e` CI `45586652685` 全绿；候选 commit 和 provenance 检查已有自动化/审核模板 |
-| 6 | 生产 member profile 与可运行 Node Agent/mTLS 接线 | 未完成 | production runtime v2 启动路径已有代码和离线测试；未做 live KMS/IAM/节点启动验收，真实 endpoint、CA、PHP/Agent mTLS 映射与 member profile 尚缺 |
-| 7 | 两台真机真实会员连接与复制身份拒绝 | 未完成 | 需要真实会员授权与隔离节点；本地安装身份不等于在线数据面验收 |
-| 8 | 匹配真实节点的撤权回执和最终流量单调证据 | 未完成 | 需要 `node/peer/request/generation` 匹配回执；不得以 `confirmed_test` 替代 |
+| 6 | 生产 member profile 与可运行 Node Agent/mTLS 接线 | 未完成 | production-shaped runtime v2 曾在隔离 EC2 上以 KMS 完成 mTLS health；本轮隔离数据面也经真实 HAProxy ingress 与 Agent TLS 成功。仍缺生产 member profile、PHP 部署 TLS terminator→fingerprint 映射、正式 CA/证书注入及 production deployment，因此不关闭放行门 |
+| 7 | 两台真机真实会员连接与复制身份拒绝 | 未完成 | 本轮是一台 disposable AVD + 合成 peer；需要真实会员授权/profile、可用隔离线路和两台现有实体手机的同步会话复测，不需要第三台 |
+| 8 | 匹配真实节点的撤权回执和最终流量单调证据 | 未完成 | 本轮 Agent 对合成 peer 返回 `confirmed_test`、非零最终双向字节，证明指定隔离链路；首发门仍要求真实 member/node `node/peer/request/generation` 匹配回执，不以 `confirmed_test` 替代 |
 | 9 | 真实商户 sandbox 回调与对账 | 未完成 | 商户契约、沙箱凭据和支付负责人未提供 |
 | 10 | 首发市场书面合规意见 | 未完成 | 合规责任人和书面结论未登记 |
 | 11 | 受保护签名 Environment、正式 APK 与制品审查 | 未完成（Environment 子项已完成） | `android-release-candidate` 已设 required reviewer `chengxiaoli239`、仅 `main` branch allowlist、关闭管理员绕过，预检通过；当前唯一 reviewer 可自审；正式签名凭据/API origin、签名 APK 与候选制品审查仍缺 |
 | 12 | 获批 staging smoke、回滚、值守与费用边界 | 未完成 | staging、维护窗口、回滚负责人及批准的资源/费用限制未落实 |
 
-**总体进度：5/12 = 42% 的首发交付门已有证据。**这是等权门清单比例，不是剩余工时或上线概率；仍有 7 项未通过，任何一个真实节点/支付/合规/发布硬门都可阻止上线。2026-11-26 M5/M6 synthetic live protocol 复测提升了隔离验收证据，但没有关闭 production/runtime/会员设备数据面门，因此门数仍为 5/12。
+**总体进度（2026-11-29）：5/12 = 42% 的首发交付门已有证据。**这是等权门清单比例，不是剩余工时或上线概率；仍有 7 项未通过，任何一个真实节点/支付/合规/发布硬门都可阻止上线。11-29 新增的单 AVD 真实隔离节点 TUN/revoke 证据、KMS signer 启动和来源 `/32` 诊断是实质技术进展，但 `confirmed_test` 和合成 peer 不满足真实会员放行门，所以总门数不变。
 
 | 模块 | 可计数子门 | 当前进度 | 下一项 |
 | --- | --- | --- | --- |
@@ -244,6 +244,20 @@
 | Windows / macOS / iOS | 首发范围内验收门 | N/A，后续范围 | 不计入 Android + 网站/API 首发分母；首发后另立目标和分母 |
 
 模块百分比只反映表内子门计数，不能相加作为总进度。完整放行清单和已验收项的边界以 PRD 开发进度和 §0.2.3 为准。
+
+### 0.4.1 当前四象限与依赖排程（2026-11-29 18:55）
+
+按当前首发范围 Android + 网站/API 单服务商受控试点重排。AI 主动实现与验证、CI/设备耗时、外部负责人等待分开；未逐项计时的历史工作不补造工时或上线概率。
+
+| 象限 | 当前工作与证据 | 下一步 / 负责人 / 并行边界 |
+| --- | --- | --- |
+| Q1 关键路径 | M6 远端 TLS EOF 已通过隔离复测定位出可操作的入口来源 `/32` 配置差异；正确 `/32` 后单 AVD TUN、出口 IP、非零 `confirmed_test` 撤权回执全部通过。Production/member gate 仍未通过。 | 用户/节点负责人提供真实 member profile、endpoint、CA/mTLS 注入/证书映射与匹配回执字段，并在设备窗口接入现有两台 Android；材料到位后先单机真实 member happy path，再双机复制身份拒绝、撤权/最终流量复核。AI 可先离线审查部署 trust mapping，不再重复已通过的 synthetic harness。 |
+| Q1 发布阻塞 | `android-release-candidate` owner reviewer/main-only 保护已通过只读预检；4 项签名 secrets 与 `XLB_ANDROID_RELEASE_API_BASE_URL` 仍缺，不能生成 signed candidate。 | 仓库所有者/发布凭据保管人经 GitHub Environment 受控配置名称对应的值；不得发聊天或写仓库。配置后 AI 可并行验证 preflight、签名候选摘要、APK 与 SBOM/provenance。 |
+| Q1 商业放行 | local/testing 支付链已完成；真实商户 sandbox、回调/对账契约、目标市场合规意见、staging/回滚窗口均未验收。 | 支付、合规、staging 负责人可并行准备契约/书面结论/环境窗口；分别由支付负责人、合规负责人、staging 负责人提供受控材料。未完成任一放行门不开放付费试点。 |
+| Q2 可并行准备 | 候选 preflight、sandbox ledger、CI、Node Agent fail-closed 和证据记录均有实现；当前 CI 另有 proofbridge integration test teardown race 正在修复，不是产品数据面缺陷。 | 完成 Android native test cleanup race 的主线 CI 后，只做有新证据驱动的离线工作；签名配置、商户/合规材料和节点准备可由不同负责人并行，源码集成仍按对应 gate 串行验收。 |
+| Q3/Q4 延后 | 定期状态播报不是交付物；Windows/macOS/iOS 扩展、广泛抗审查伪装与非首发 UI 细节不缩短当前关键路径。 | 通过哨兵触发真实的下一项验收而非重复播报；后续平台与 Reality/uTLS 放入首发后路线，不写作已解决。 |
+
+**当前 Go/No-go**：不宣称上线或给出未经材料支撑的日期；主要剩余工期方差来自真实会员节点/设备、签名凭据、商户/合规和 staging 输入。AI 下一项可独立验收工作是让当前 hosted CI 恢复全绿；之后若外部材料未到，再按首发优先级寻找不重复且可离线关闭的缺口。
 
 **M8 Windows 状态更正（2026-11-25）**：上方旧快照中“AppState 无 bridge supervisor/process handle”的描述已被本日实现取代：AppState 现在持有生命周期 supervisor，restore/login/logout 必须先 stop/reap，失败则阻止会话变更；fake-process 成功/失败回归已加入。Windows hosted run `45532748910` native tests 49/49、UI 6/6 与 MSVC build 全通过，一般 CI `45532748858` 全绿。生产 adapter、TUN/节点数据面仍未实现，bridge gate 仍关闭。
 
