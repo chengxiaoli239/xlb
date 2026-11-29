@@ -43,6 +43,10 @@ const (
 	FailureRemoteTransport
 	FailureRemoteRejected
 	FailureClientSigner
+	FailureRemoteCertificate
+	FailureRemoteTLSAlert
+	FailureRemoteDial
+	FailureRemoteEarlyClose
 )
 
 type Bridge struct {
@@ -482,7 +486,7 @@ func (bridge *Bridge) openTunnel(local net.Conn, host string, port uint16) error
 	}()
 	response, err := bridge.client.Do(request)
 	if err != nil {
-		bridge.reportFailure(FailureRemoteTransport)
+		bridge.reportFailure(classifyRemoteTransportFailure(err))
 		cancel()
 		_ = pipeReader.CloseWithError(err)
 		_ = pipeWriter.CloseWithError(err)
@@ -526,6 +530,27 @@ func (bridge *Bridge) reportFailure(stage FailureStage) {
 	if bridge.onFailure != nil {
 		bridge.onFailure(stage)
 	}
+}
+
+func classifyRemoteTransportFailure(err error) FailureStage {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return FailureRemoteEarlyClose
+	}
+	var verificationError *tls.CertificateVerificationError
+	var hostnameError x509.HostnameError
+	var authorityError x509.UnknownAuthorityError
+	if errors.As(err, &verificationError) || errors.As(err, &hostnameError) || errors.As(err, &authorityError) {
+		return FailureRemoteCertificate
+	}
+	var alertError tls.AlertError
+	if errors.As(err, &alertError) {
+		return FailureRemoteTLSAlert
+	}
+	var operationError *net.OpError
+	if errors.As(err, &operationError) && operationError.Op == "dial" {
+		return FailureRemoteDial
+	}
+	return FailureRemoteTransport
 }
 
 func (bridge *Bridge) endpoint(path string, query url.Values) string {

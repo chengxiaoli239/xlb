@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -26,6 +27,27 @@ import (
 
 	agent "xlb/node-agent"
 )
+
+func TestClassifyRemoteTransportFailureUsesOnlyCoarseStage(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want FailureStage
+	}{
+		{name: "certificate verification", err: x509.UnknownAuthorityError{}, want: FailureRemoteCertificate},
+		{name: "TLS alert", err: tls.AlertError(40), want: FailureRemoteTLSAlert},
+		{name: "TCP dial", err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("refused")}, want: FailureRemoteDial},
+		{name: "remote early close", err: &url.Error{Op: "Post", URL: "https://node.invalid", Err: io.EOF}, want: FailureRemoteEarlyClose},
+		{name: "unclassified transport", err: errors.New("unexpected EOF"), want: FailureRemoteTransport},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := classifyRemoteTransportFailure(test.err); got != test.want {
+				t.Fatalf("failure stage=%d, want %d", got, test.want)
+			}
+		})
+	}
+}
 
 func TestSOCKSBridgeKeepsSessionForActiveTunnelsAndReleasesIdleSession(t *testing.T) {
 	store, err := agent.OpenPeerStore(filepath.Join(t.TempDir(), "agent-state.json"), "node-bridge-test", 2)
@@ -392,7 +414,7 @@ func TestSOCKSBridgeRequiresConfiguredUserPassword(t *testing.T) {
 	_ = valid.Close()
 }
 
-func TestProofBridgeReportsRemoteTransportFailureAsCoarseStage(t *testing.T) {
+func TestProofBridgeReportsRemoteDialFailureAsCoarseStage(t *testing.T) {
 	_, roots := newBridgeTestServerCertificate(t)
 	deviceKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -424,8 +446,8 @@ func TestProofBridgeReportsRemoteTransportFailureAsCoarseStage(t *testing.T) {
 	}
 	select {
 	case stage := <-failures:
-		if stage != FailureRemoteTransport {
-			t.Fatalf("failure stage=%d, want remote transport", stage)
+		if stage != FailureRemoteDial {
+			t.Fatalf("failure stage=%d, want remote TCP dial", stage)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("remote transport failure was not classified")
