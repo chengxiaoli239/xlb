@@ -16,8 +16,10 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,13 +62,34 @@ func TestManagerAuthenticatesLocalSOCKSAndForwardsThroughAuthorizedNodePeer(t *t
 	server := httptest.NewUnstartedServer(dataPlane.Handler())
 	server.EnableHTTP2 = true
 	server.Config.ConnContext = dataPlane.ConnContext
-	server.Config.ConnState = dataPlane.ConnState
+	var closedConnections sync.WaitGroup
+	server.Config.ConnState = func(connection net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			closedConnections.Add(1)
+		}
+		dataPlane.ConnState(connection, state)
+		if state == http.StateClosed || state == http.StateHijacked {
+			closedConnections.Done()
+		}
+	}
 	server.TLS = &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{serverCertificate},
 		ClientAuth: tls.RequireAnyClientCert,
 	}
 	server.StartTLS()
-	defer server.Close()
+	t.Cleanup(func() {
+		server.Close()
+		connectionsClosed := make(chan struct{})
+		go func() {
+			closedConnections.Wait()
+			close(connectionsClosed)
+		}()
+		select {
+		case <-connectionsClosed:
+		case <-time.After(5 * time.Second):
+			t.Error("isolated Node Agent HTTP/2 connections did not close before test directory cleanup")
+		}
+	})
 	serverURL := "https://" + server.Listener.Addr().String()
 
 	deviceCertificate, err := agent.NewDeviceCertificate(agent.DeviceCertificateIdentity{
