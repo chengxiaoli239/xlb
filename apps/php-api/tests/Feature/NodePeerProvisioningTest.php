@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
 use App\Services\NodePeerProvisioningDriver;
 use App\Services\NodePeerProvisioningProcessor;
 use App\Services\NodePeerProvisioningService;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Mockery;
+use OpenSSLAsymmetricKey;
 use Tests\TestCase;
 
 class NodePeerProvisioningTest extends TestCase
@@ -243,9 +245,9 @@ class NodePeerProvisioningTest extends TestCase
             $publicKeyDer = base64_decode($publicKeyBase64, true);
             $this->assertIsString($publicKeyDer);
             $fingerprint = hash('sha256', $publicKeyDer);
+            $encodedPublicKey = $this->base64UrlEncode($publicKeyDer);
             DB::table('member_devices')->where('id', 'device-provision-1')->update([
-                'public_key' => rtrim(strtr(base64_encode($publicKeyDer), '+/', '-_'), '='),
-                'public_key_fingerprint' => $fingerprint,
+                'public_key' => null, 'public_key_fingerprint' => null, 'bound_at' => null,
             ]);
             $bridgeTrustBundle = file_get_contents($startup['ca_certificate']);
             $this->assertIsString($bridgeTrustBundle);
@@ -264,9 +266,25 @@ class NodePeerProvisioningTest extends TestCase
             ]);
             $this->app->forgetInstance(NodePeerProvisioningDriver::class);
 
-            $service = app(NodePeerProvisioningService::class);
-            $pending = $service->ensureForProvenDevice('user-member', 'device-provision-1', $fingerprint);
-            $this->assertSame('provisioning', $pending['status']);
+            $this->actingAs(User::findOrFail('user-member'));
+            $bindingPayload = [
+                'installation_id' => '3680e06f-5df2-44d9-90ea-8cfa05a81647',
+                'name' => 'Test Android', 'platform' => 'android', 'public_key' => $encodedPublicKey,
+            ];
+            $challenge = $this->postJson('/api/v1/me/device-bindings/challenge', $bindingPayload)
+                ->assertOk()->json('data');
+            $this->postJson('/api/v1/me/device-bindings/authorize', [
+                'challenge_id' => $challenge['challenge_id'],
+                'signature' => $this->signDeviceChallenge($challenge['challenge'], $deviceKey),
+            ])->assertOk()
+                ->assertJsonPath('data.device.bound', true)
+                ->assertJsonPath('data.node_authorization.status', 'provisioning');
+            $this->assertSame($encodedPublicKey, DB::table('member_devices')
+                ->where('id', 'device-provision-1')->value('public_key'));
+            $this->assertSame($fingerprint, DB::table('member_devices')
+                ->where('id', 'device-provision-1')->value('public_key_fingerprint'));
+            $this->assertNotNull(DB::table('member_devices')->where('id', 'device-provision-1')->value('bound_at'));
+            $this->assertDatabaseCount('node_access_provisioning_outbox', 1);
             $this->assertSame(1, app(NodePeerProvisioningProcessor::class)->processDue());
 
             $peer = DB::table('node_access_peers')->where('device_id', 'device-provision-1')->first();
@@ -315,8 +333,13 @@ class NodePeerProvisioningTest extends TestCase
             $this->assertNotFalse($clientCertificate);
             $this->assertSame(openssl_x509_fingerprint($clientCertificate, 'sha256'), $report['client_certificate_sha256'] ?? null);
 
-            $ready = $service->ensureForProvenDevice('user-member', 'device-provision-1', $fingerprint);
-            $this->assertSame('ready', $ready['status']);
+            $readyChallenge = $this->postJson('/api/v1/me/device-bindings/challenge', $bindingPayload)
+                ->assertOk()->json('data');
+            $ready = $this->postJson('/api/v1/me/device-bindings/authorize', [
+                'challenge_id' => $readyChallenge['challenge_id'],
+                'signature' => $this->signDeviceChallenge($readyChallenge['challenge'], $deviceKey),
+            ])->assertOk()->assertJsonPath('data.node_authorization.status', 'ready')
+                ->json('data.node_authorization');
             $this->assertSame($peer->provision_request_id, $ready['node_operation_id']);
             $this->assertSame($peer->id, $ready['peer_id']);
             $this->assertSame($nodeId, $ready['node_id']);
@@ -330,6 +353,7 @@ class NodePeerProvisioningTest extends TestCase
             $this->assertTrue($ready['connectable']);
             $this->assertSame(Crypt::decryptString($peer->credential_ciphertext), $ready['peer_credential']);
 
+            $service = app(NodePeerProvisioningService::class);
             DB::table('node_access_peers')->where('id', $peer->id)->update([
                 'bridge_endpoint' => 'https://127.0.0.1:1',
             ]);
@@ -552,6 +576,28 @@ class NodePeerProvisioningTest extends TestCase
         ]);
 
         return 'peer-provision-1';
+    }
+
+    private function signDeviceChallenge(string $challenge, OpenSSLAsymmetricKey $privateKey): string
+    {
+        $challengeBytes = $this->base64UrlDecode($challenge);
+        $this->assertNotFalse(openssl_sign($challengeBytes, $signature, $privateKey, OPENSSL_ALGO_SHA256));
+
+        return $this->base64UrlEncode($signature);
+    }
+
+    private function base64UrlEncode(string $value): string
+    {
+        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+    }
+
+    private function base64UrlDecode(string $value): string
+    {
+        $padding = strlen($value) % 4;
+        $decoded = base64_decode(strtr($value.str_repeat('=', $padding === 0 ? 0 : 4 - $padding), '-_', '+/'), true);
+        $this->assertNotFalse($decoded);
+
+        return $decoded;
     }
 
     private function compatibleTimeoutCommand(): ?string
