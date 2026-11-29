@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**17:43 Signed-candidate environment input preflight**：`ops/verify_android_release_environment.py` 现在用 GitHub API name-only JQ 查询验证 4 个签名 secret 与 `XLB_ANDROID_RELEASE_API_BASE_URL` variable 是否存在，并继续验证 reviewer/main allowlist。13 个 ops unit tests 通过；当前远端 environment 实查只读返回 5 项均缺失，明确列出 name、exit 1；没有读取变量值或 secret 值、没有改 GitHub 设置。Signed candidate 仍不可运行；用户/凭据负责人需在 Environment 受控配置。总门仍 5/12（42%）。
+
 **17:34 Android proof bridge AVD regression**：专用 `xlb-m9-recovery` AVD、serial `emulator-5554` 上 `DeviceProofCertificateInstrumentedTest` 3/3 通过：真实 Android Keystore installation P-256 signer、native loopback proof bridge username/password auth、本机合成 Agent peer round-trip，以及第二 installation key 复制第一身份被拒。JDK 21 下 AndroidTest APK build、JVM tests、lint 全通过；AVD 已关闭。该证据是本机 fixture，不是 AWS member profile/真实流量/M6 撤权，不增加 5/12 或 Android 2/3 计数。下一步需要真实节点/profile 与设备窗口验完整路径。
 
 **17:22 Node ID protocol preflight for M5/M6 live harness**：Node Agent opt-in live acceptance config now validates UUID `node_id` consistent with Android MemberDeviceProof/PHP contracts and rejects `xlb-lab-*` CloudFormation labels. Regression first reproduced the stale slug-only guard rejecting a valid UUID; UUID accepted and stack-label negative test passed. Full Go `test -race ./...`, `vet`, and `build` succeeded. This is only a harness input correction; no live node request or receipt was produced. The next live test must pass resource stack name separately from protocol UUID. Gate remains 5/12 (42%).

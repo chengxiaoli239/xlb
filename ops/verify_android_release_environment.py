@@ -10,6 +10,14 @@ import sys
 from typing import Any
 from urllib.parse import quote
 
+REQUIRED_RELEASE_SECRETS = (
+    "XLB_ANDROID_RELEASE_KEYSTORE_BASE64",
+    "XLB_ANDROID_RELEASE_STORE_PASSWORD",
+    "XLB_ANDROID_RELEASE_KEY_ALIAS",
+    "XLB_ANDROID_RELEASE_KEY_PASSWORD",
+)
+REQUIRED_RELEASE_VARIABLES = ("XLB_ANDROID_RELEASE_API_BASE_URL",)
+
 
 def validate_environment(environment: Any, expected_name: str) -> list[str]:
     errors: list[str] = []
@@ -64,10 +72,35 @@ def validate_branch_policies(policies_response: Any) -> list[str]:
     return []
 
 
-def github_api_json(endpoint: str) -> Any:
+def validate_release_input_names(secret_names: Any, variable_names: Any) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(secret_names, list) or any(not isinstance(name, str) for name in secret_names):
+        return ["release secret name response is invalid"]
+    if not isinstance(variable_names, list) or any(not isinstance(name, str) for name in variable_names):
+        return ["release variable name response is invalid"]
+
+    available_secrets = set(secret_names)
+    available_variables = set(variable_names)
+    errors.extend(
+        f"missing protected secret: {name}"
+        for name in REQUIRED_RELEASE_SECRETS
+        if name not in available_secrets
+    )
+    errors.extend(
+        f"missing protected variable: {name}"
+        for name in REQUIRED_RELEASE_VARIABLES
+        if name not in available_variables
+    )
+    return errors
+
+
+def github_api_json(endpoint: str, jq_filter: str | None = None) -> Any:
+    command = ["gh", "api", endpoint]
+    if jq_filter is not None:
+        command.extend(["--jq", jq_filter])
     try:
         response = subprocess.run(
-            ["gh", "api", endpoint],
+            command,
             check=False,
             capture_output=True,
             text=True,
@@ -126,12 +159,19 @@ def main() -> int:
         branch_policies = github_api_json(
             f"{environment_path}/deployment-branch-policies"
         )
+        secret_names = github_api_json(
+            f"{environment_path}/secrets?per_page=100", "[.secrets[].name]"
+        )
+        variable_names = github_api_json(
+            f"{environment_path}/variables?per_page=100", "[.variables[].name]"
+        )
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
     errors = validate_environment(environment, args.environment)
     errors.extend(validate_branch_policies(branch_policies))
+    errors.extend(validate_release_input_names(secret_names, variable_names))
     if errors:
         for error in errors:
             print(f"not ready: {error}", file=sys.stderr)
