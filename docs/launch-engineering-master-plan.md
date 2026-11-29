@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**18:43 M6 远端 Android TUN/revoke 诊断验收**：首轮未通过定位到本机 direct egress 为 `170.178.173.10`，而临时安全组误设代理 egress `67.21.77.249/32`；切换为唯一 direct `/32` 后，同一单 AVD harness 通过，覆盖 Keystore proof、`confirmed_test` provisioning、TLS passthrough、TUN egress、非零最终用量和 revoke 关闭；Node status 返回 `0/3`。TCP 只采 SYN/FIN/RST 包头，Node→HAProxy→客户端的若干流先后关闭可见；不能据此声称生产断流或长期稳定。Node Lab 栈、EC2、卷、ENI、安全组、Scheduler、SSM sessions 均清理；账单最终结算未知。总门仍 5/12（42%）；双真机/真实会员 profile/生产 trust mapping 仍是 M6 放行缺口。
+
 **18:03 M6 本机 Android Keystore↔Node Agent KMS signer adapter 协议差异复验**：隔离 Android fixture 现通过 `KMSNodeTLSIdentitySource` 装配 fake KMS-backed P-256 signer 和 production-shaped Node Agent TLS server；instrumentation 实测真 Android Keystore proof bridge 完成 TLS 1.3/HTTP/2 loopback CONNECT/echo，并断言签名调用与协议版本。目标类 3/3、Android Debug/AndroidTest build/JVM/lint、Go race 237/237 + vet/build 均通过。它排除了本机 signer/证书/服务端配置适配差异，仍不能解释公网 HAProxy/真实 KMS 远端 EOF；未触及 AWS。下一步进入一个受限隔离节点窗口，采集 `:443` 和 `127.0.0.1:9444` 同步 TCP/TLS 元数据，一次定位 FIN/RST 首发层；创建前复核 KMS 和资源 inventory，结束即回收。上线门仍 5/12（42%）。
 
 **17:43 Signed-candidate environment input preflight**：`ops/verify_android_release_environment.py` 现在用 GitHub API name-only JQ 查询验证 4 个签名 secret 与 `XLB_ANDROID_RELEASE_API_BASE_URL` variable 是否存在，并继续验证 reviewer/main allowlist。13 个 ops unit tests 通过；当前远端 environment 实查只读返回 5 项均缺失，明确列出 name、exit 1；没有读取变量值或 secret 值、没有改 GitHub 设置。Signed candidate 仍不可运行；用户/凭据负责人需在 Environment 受控配置。总门仍 5/12（42%）。
