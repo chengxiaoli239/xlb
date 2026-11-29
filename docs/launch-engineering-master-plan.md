@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**12:59 M6 live KMS signer + Node Agent TLS 1.3/HTTP/2/mTLS 本机验收**：opt-in live test 经 AWS KMS P-256 signer 驱动 Node Agent data-plane server，要求 client certificate 并通过 HTTP/2 `/healthz`（2.37s）；全 Node Agent race 234 项、vet/build 通过。只读 STS 有效，KMS key 当前 Enabled，所有匹配实验栈 DELETE_COMPLETE；未改云资源。它只关闭“真实 KMS signer 与本机 Agent mTLS/HTTP2 组合是否工作”的问题，不覆盖 Android Keystore、公网 HAProxy 或先前 EOF。下一步核对 Android TLS 客户端与真实节点证书/转发配置，先形成可证伪假设，再考虑隔离复测。
+
 **12:44 M6 本地 KMS-style TLS/HTTP2 bridge fixture**：fake in-memory KMS signer 经 `KMSNodeTLSIdentitySource` 驱动 Node Agent TLS 1.3/HTTP2 mTLS server，proof bridge SOCKS→echo 成功；Node Agent race 234 passed。该验证不包含真实 KMS API、Android Keystore 或公网上的 HAProxy ingress，不能覆盖此前 stage 8 EOF。下一步先比较实际 KMS certificate/provider 与隔离包、转发配置，判断是否有确切待修点后再安排隔离验证；不直接重建节点。
 
 **12:14 M6 stage 8 最后复测与回收（未通过）**：同一窗口的 Android Debug 日志分到 stage 8（对端在 TLS/HTTP setup 前关闭），Node Agent journal 同时记 TLS handshake EOF；未见 signer/certificate/alert/dial/Agent rejection 子类。无 TUN egress/revoke/final-byte。TTL 已终止实例；精确栈 waiter 与 inventory 确认 CloudFormation/EC2/EBS/ENI/SG/Scheduler 全回收，AVD 和转发关闭。总放行仍 5/12。下一步先做本机 KMS TLS leaf + Android signer 的最小 fixture，未定位 server/client close 方之前不创建下一个节点。

@@ -85,29 +85,38 @@ func TestLiveKMSNodeTLSIdentityCompletesTLS13Handshake(t *testing.T) {
 		t.Fatalf("load KMS-backed node TLS identity: %v", err)
 	}
 
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		writer.WriteHeader(http.StatusNoContent)
-	}))
-	server.TLS = &tls.Config{
-		Certificates: []tls.Certificate{identity.Certificate},
-		MinVersion:   tls.VersionTLS13,
+	store, err := OpenPeerStore(filepath.Join(t.TempDir(), "peer-store.json"), "xlb-live-kms-test", 1)
+	if err != nil {
+		t.Fatalf("open local peer store: %v", err)
 	}
+	plane, err := NewDataPlane(store, newEchoTargetDialer(t))
+	if err != nil {
+		t.Fatalf("create Node Agent data plane: %v", err)
+	}
+	serverConfig, err := NewDataPlaneServerWithNodeTLSIdentity("127.0.0.1:0", identity.Certificate, plane)
+	if err != nil {
+		t.Fatalf("create Node Agent data-plane server: %v", err)
+	}
+	server := httptest.NewUnstartedServer(serverConfig.Handler)
+	server.EnableHTTP2 = true
+	server.Config.ConnContext = serverConfig.ConnContext
+	server.Config.ConnState = serverConfig.ConnState
+	server.TLS = serverConfig.TLSConfig
 	server.StartTLS()
 	defer server.Close()
 
-	clientTransport := &http.Transport{TLSClientConfig: &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		RootCAs:    trustedRoots,
-		ServerName: "localhost",
-	}}
+	_, clientTLS, _ := createTestCertificates(t)
+	clientTLS.RootCAs = trustedRoots
+	clientTLS.ServerName = "localhost"
+	clientTransport := &http.Transport{TLSClientConfig: clientTLS, ForceAttemptHTTP2: true}
 	defer clientTransport.CloseIdleConnections()
-	response, err := (&http.Client{Transport: clientTransport}).Get(server.URL)
+	response, err := (&http.Client{Transport: clientTransport, Timeout: 10 * time.Second}).Get(server.URL + "/healthz")
 	if err != nil {
-		t.Fatalf("complete TLS 1.3 handshake with live KMS signer: %v", err)
+		t.Fatalf("complete TLS 1.3 HTTP/2 mTLS request through Node Agent with live KMS signer: %v", err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
-		t.Fatalf("TLS 1.3 KMS-backed endpoint returned HTTP %d", response.StatusCode)
+	if response.StatusCode != http.StatusOK || response.ProtoMajor != 2 {
+		t.Fatalf("KMS-backed Node Agent response status/protocol=%d/HTTP%d; want 200/HTTP2", response.StatusCode, response.ProtoMajor)
 	}
 	if response.TLS == nil || response.TLS.Version != tls.VersionTLS13 {
 		t.Fatal("endpoint did not negotiate TLS 1.3")
