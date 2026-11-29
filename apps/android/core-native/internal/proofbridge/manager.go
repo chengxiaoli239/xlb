@@ -41,6 +41,19 @@ func NewManager() *Manager {
 
 func (manager *Manager) Start(listenAddress, remoteURL, caBundle, localUsername, localPassword string,
 	certificate tls.Certificate) error {
+	return manager.start(listenAddress, remoteURL, caBundle, localUsername, localPassword, certificate, nil)
+}
+
+func (manager *Manager) StartWithSocketProtector(listenAddress, remoteURL, caBundle, localUsername, localPassword string,
+	certificate tls.Certificate, protectSocket func(uintptr) error) error {
+	if protectSocket == nil {
+		return errors.New("proof bridge socket protector is required")
+	}
+	return manager.start(listenAddress, remoteURL, caBundle, localUsername, localPassword, certificate, protectSocket)
+}
+
+func (manager *Manager) start(listenAddress, remoteURL, caBundle, localUsername, localPassword string,
+	certificate tls.Certificate, protectSocket func(uintptr) error) error {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 
@@ -77,6 +90,7 @@ func (manager *Manager) Start(listenAddress, remoteURL, caBundle, localUsername,
 	secureBridge, err := nodebridge.New(nodebridge.Config{
 		ListenAddress:     listenAddress,
 		RemoteURL:         remoteURL,
+		ProtectSocket:     protectSocket,
 		ServerRoots:       serverRoots,
 		DeviceCertificate: certificate,
 		LocalUsername:     localUsername,

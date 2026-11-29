@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	agent "xlb/node-agent"
@@ -26,6 +27,7 @@ type Config struct {
 	ListenAddress     string
 	RemoteURL         string
 	RemoteDialAddress string
+	ProtectSocket     func(uintptr) error
 	ServerRoots       *x509.CertPool
 	DeviceCertificate tls.Certificate
 	LocalUsername     string
@@ -114,6 +116,16 @@ func newWithHeartbeatInterval(config Config, heartbeatInterval time.Duration) (*
 	serverName := remote.Hostname()
 
 	ctx, cancel := context.WithCancel(context.Background())
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	if config.ProtectSocket != nil {
+		dialer.Control = func(_, _ string, raw syscall.RawConn) error {
+			var protectErr error
+			if err := raw.Control(func(fd uintptr) { protectErr = config.ProtectSocket(fd) }); err != nil {
+				return err
+			}
+			return protectErr
+		}
+	}
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13, RootCAs: config.ServerRoots, ServerName: serverName,
@@ -126,10 +138,11 @@ func newWithHeartbeatInterval(config Config, heartbeatInterval time.Duration) (*
 		IdleConnTimeout:       45 * time.Second,
 		ResponseHeaderTimeout: 10 * time.Second,
 	}
-	if config.RemoteDialAddress != "" {
-		transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, config.RemoteDialAddress)
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if config.RemoteDialAddress != "" {
+			address = config.RemoteDialAddress
 		}
+		return dialer.DialContext(ctx, network, address)
 	}
 	bridge := &Bridge{
 		identity: identity, remoteURL: remote, client: &http.Client{Transport: transport},

@@ -2,10 +2,13 @@ package main
 
 /*
 #include <stdlib.h>
+int XlbAndroidProtectSocket(int fd);
 */
 import "C"
 
 import (
+	"errors"
+
 	"xlb/android/core/internal/proofbridge"
 )
 
@@ -20,8 +23,16 @@ func startAndroidProofBridge(remoteURL, caBundle, localUsername, localPassword s
 	certificate := *androidDeviceCertificate
 	androidDeviceCertificateMu.Unlock()
 
-	return androidProofBridgeManager.Start(
-		proofbridge.ListenAddress, remoteURL, caBundle, localUsername, localPassword, certificate)
+	return androidProofBridgeManager.StartWithSocketProtector(
+		proofbridge.ListenAddress, remoteURL, caBundle, localUsername, localPassword, certificate,
+		protectAndroidSocket)
+}
+
+func protectAndroidSocket(fd uintptr) error {
+	if int(C.XlbAndroidProtectSocket(C.int(fd))) == 0 {
+		return errors.New("Android VPN service could not protect proof bridge socket")
+	}
+	return nil
 }
 
 func stopAndroidProofBridge() {

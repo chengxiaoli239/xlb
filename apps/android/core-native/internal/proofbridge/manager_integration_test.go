@@ -79,8 +79,12 @@ func TestManagerAuthenticatesLocalSOCKSAndForwardsThroughAuthorizedNodePeer(t *t
 	manager := NewManager()
 	localUsername := "isolated-proofbridge-user"
 	localPassword := "isolated-proofbridge-password"
-	if err := manager.Start("127.0.0.1:0", serverURL, trustedCAPEM,
-		localUsername, localPassword, deviceCertificate); err != nil {
+	protectedSockets := 0
+	if err := manager.StartWithSocketProtector("127.0.0.1:0", serverURL, trustedCAPEM,
+		localUsername, localPassword, deviceCertificate, func(uintptr) error {
+			protectedSockets++
+			return nil
+		}); err != nil {
 		t.Fatalf("start isolated proof bridge: %v", err)
 	}
 	t.Cleanup(manager.Stop)
@@ -124,6 +128,9 @@ func TestManagerAuthenticatesLocalSOCKSAndForwardsThroughAuthorizedNodePeer(t *t
 	}
 	if !bytes.Equal(response, payload) {
 		t.Fatalf("bridged response=%q, want %q", response, payload)
+	}
+	if protectedSockets == 0 {
+		t.Fatal("proof bridge did not protect its remote node socket")
 	}
 	if !manager.IsRunning() {
 		t.Fatal("proof bridge stopped after a successful authorized data-plane stream")

@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include "callbacks.h"
 #ifdef XLB_ANDROID_TEST_SIGNER_CALLBACK
 extern int XlbCompleteAndroidSignerHandshake(const char *, int);
@@ -27,6 +28,8 @@ extern int XlbAndroidProofBridgeRunning(void);
 
 static JavaVM *vm;
 static jobject protector;
+static pthread_mutex_t protector_mutex = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int vpn_tun_active = ATOMIC_VAR_INIT(0);
 static jobject digest_signer_callback;
 static pthread_mutex_t digest_signer_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -45,16 +48,31 @@ static int protect_socket(int fd) {
         if (attach_current_thread(vm, &env) != JNI_OK) return 0;
         detach = 1;
     }
-    jclass cls = (*env)->GetObjectClass(env, protector);
-    jmethodID method = (*env)->GetMethodID(env, cls, "protect", "(I)Z");
-    jboolean result = method == NULL ? JNI_FALSE : (*env)->CallBooleanMethod(env, protector, method, fd);
+    pthread_mutex_lock(&protector_mutex);
+    jobject callback = protector == NULL ? NULL : (*env)->NewLocalRef(env, protector);
+    pthread_mutex_unlock(&protector_mutex);
+    if (callback == NULL) {
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        if (detach) (*vm)->DetachCurrentThread(vm);
+        return 0;
+    }
+    jclass cls = (*env)->GetObjectClass(env, callback);
+    jmethodID method = cls == NULL ? NULL : (*env)->GetMethodID(env, cls, "protect", "(I)Z");
+    jboolean result = method == NULL ? JNI_FALSE : (*env)->CallBooleanMethod(env, callback, method, fd);
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionClear(env);
         result = JNI_FALSE;
     }
-    (*env)->DeleteLocalRef(env, cls);
+    if (cls != NULL) (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, callback);
     if (detach) (*vm)->DetachCurrentThread(vm);
     return result == JNI_TRUE;
+}
+
+int XlbAndroidProtectSocket(int fd) {
+    if (atomic_load(&vpn_tun_active) == 0) return 1;
+    if (vm == NULL) return 0;
+    return protect_socket(fd);
 }
 
 int xlb_install_java_signer(void *raw_env, void *raw_signer) {
@@ -260,9 +278,12 @@ JNIEXPORT jint JNICALL Java_com_xlb_vpn_data_DeviceProofJni_nativeNodeAgentFixtu
 
 JNIEXPORT void JNICALL Java_com_xlb_vpn_tunnel_MihomoCore_nativeInit(JNIEnv *env, jclass cls, jstring home, jobject callback) {
     (void)cls;
+    atomic_store(&vpn_tun_active, 0);
     (*env)->GetJavaVM(env, &vm);
+    pthread_mutex_lock(&protector_mutex);
     if (protector != NULL) (*env)->DeleteGlobalRef(env, protector);
     protector = (*env)->NewGlobalRef(env, callback);
+    pthread_mutex_unlock(&protector_mutex);
     const char *value = (*env)->GetStringUTFChars(env, home, NULL);
     XlbInit((char *)value, protect_socket);
     (*env)->ReleaseStringUTFChars(env, home, value);
@@ -407,11 +428,20 @@ JNIEXPORT jstring JNICALL Java_com_xlb_vpn_tunnel_MihomoCore_nativeFirstRouteNam
 
 JNIEXPORT jstring JNICALL Java_com_xlb_vpn_tunnel_MihomoCore_nativeStartTun(JNIEnv *env, jclass cls, jint fd) {
     (void)cls;
-    return result_string(env, XlbStartTun(fd));
+    atomic_store(&vpn_tun_active, 1);
+    jstring failure = result_string(env, XlbStartTun(fd));
+    if (failure != NULL) atomic_store(&vpn_tun_active, 0);
+    return failure;
 }
 
 JNIEXPORT void JNICALL Java_com_xlb_vpn_tunnel_MihomoCore_nativeStop(JNIEnv *env, jclass cls) {
-    (void)env;
     (void)cls;
     XlbStop();
+    atomic_store(&vpn_tun_active, 0);
+    pthread_mutex_lock(&protector_mutex);
+    if (protector != NULL) {
+        (*env)->DeleteGlobalRef(env, protector);
+        protector = NULL;
+    }
+    pthread_mutex_unlock(&protector_mutex);
 }
