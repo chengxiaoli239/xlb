@@ -16,6 +16,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -27,6 +28,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	agent "xlb/node-agent"
@@ -75,8 +77,52 @@ var androidNodeAgentFixture struct {
 	generation int
 	lastStatus int
 	lastBody   string
+	lastProto  string
+	lastTLS    uint16
+	kmsClient  *androidFixtureKMSClient
 	echoGate   *androidFixtureEchoGate
 	echoDials  int
+}
+
+type androidFixtureKMSClient struct {
+	key        *ecdsa.PrivateKey
+	signatures atomic.Int64
+}
+
+func (client *androidFixtureKMSClient) GetPublicKey(_ context.Context, keyID string) (agent.KMSPublicKey, error) {
+	if client == nil || client.key == nil || keyID != "android-fixture-kms-key" {
+		return agent.KMSPublicKey{}, agent.ErrInvalidKMSNodeTLSIdentity
+	}
+	der, err := x509.MarshalPKIXPublicKey(&client.key.PublicKey)
+	if err != nil {
+		return agent.KMSPublicKey{}, err
+	}
+	return agent.KMSPublicKey{
+		DER: der, KeySpec: "ECC_NIST_P256", KeyUsage: "SIGN_VERIFY",
+		SigningAlgorithms: []string{"ECDSA_SHA_256"},
+	}, nil
+}
+
+func (client *androidFixtureKMSClient) Sign(_ context.Context, keyID string, digest []byte) ([]byte, error) {
+	if client == nil || client.key == nil || keyID != "android-fixture-kms-key" || len(digest) != 32 {
+		return nil, agent.ErrInvalidKMSNodeTLSIdentity
+	}
+	r, s, err := ecdsa.Sign(rand.Reader, client.key, digest)
+	if err != nil {
+		return nil, err
+	}
+	client.signatures.Add(1)
+	return asn1.Marshal(struct{ R, S *big.Int }{R: r, S: s})
+}
+
+type androidFixtureNodeCertificateProvider struct {
+	identity agent.NodeTLSIdentity
+}
+
+func (provider androidFixtureNodeCertificateProvider) LoadNodeTLSCertificate(
+	_ context.Context, _ string,
+) (agent.NodeTLSIdentity, error) {
+	return provider.identity, nil
 }
 
 //export XlbStartAndroidNodeAgentFixture
@@ -112,6 +158,7 @@ func XlbStopAndroidNodeAgentFixture() {
 	androidNodeAgentFixture.server = nil
 	androidNodeAgentFixture.store = nil
 	androidNodeAgentFixture.dataPlane = nil
+	androidNodeAgentFixture.kmsClient = nil
 	androidNodeAgentFixture.echoGate = nil
 	androidNodeAgentFixture.Unlock()
 	if gate != nil {
@@ -130,7 +177,10 @@ func XlbAndroidNodeAgentFixtureStatus() *C.char {
 	androidNodeAgentFixture.Lock()
 	status := androidNodeAgentFixture.lastStatus
 	body := androidNodeAgentFixture.lastBody
+	protocol := androidNodeAgentFixture.lastProto
+	tlsVersion := androidNodeAgentFixture.lastTLS
 	store := androidNodeAgentFixture.store
+	kmsClient := androidNodeAgentFixture.kmsClient
 	echoDials := androidNodeAgentFixture.echoDials
 	androidNodeAgentFixture.Unlock()
 	activeSessions := 0
@@ -144,6 +194,9 @@ func XlbAndroidNodeAgentFixtureStatus() *C.char {
 		"body":              body,
 		"active_sessions":   activeSessions,
 		"echo_target_dials": echoDials,
+		"http_protocol":     protocol,
+		"tls_version":       tlsVersion,
+		"kms_signatures":    kmsClientSignatures(kmsClient),
 	})
 	if err != nil {
 		return C.CString(`{"status":0,"body":""}`)
@@ -261,11 +314,21 @@ func startAndroidNodeAgentFixture(request androidNodeAgentFixtureRequest) (andro
 	if err != nil {
 		return androidNodeAgentFixtureResponse{}, err
 	}
-	serverCertificate, caPEM, err := androidFixtureServerCertificate()
+	identity, caPEM, kmsClient, err := androidFixtureServerIdentity(request.NodeID)
+	if err != nil {
+		return androidNodeAgentFixtureResponse{}, err
+	}
+	serverConfig, err := agent.NewDataPlaneServerWithNodeTLSIdentity("127.0.0.1:0", identity.Certificate, dataPlane)
 	if err != nil {
 		return androidNodeAgentFixtureResponse{}, err
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		androidNodeAgentFixture.Lock()
+		androidNodeAgentFixture.lastProto = request.Proto
+		if request.TLS != nil {
+			androidNodeAgentFixture.lastTLS = request.TLS.Version
+		}
+		androidNodeAgentFixture.Unlock()
 		capture := &androidFixtureResponseWriter{ResponseWriter: writer}
 		dataPlane.Handler().ServeHTTP(capture, request)
 		androidNodeAgentFixture.Lock()
@@ -274,12 +337,9 @@ func startAndroidNodeAgentFixture(request androidNodeAgentFixtureRequest) (andro
 		androidNodeAgentFixture.Unlock()
 	}))
 	server.EnableHTTP2 = true
-	server.Config.ConnContext = dataPlane.ConnContext
-	server.Config.ConnState = dataPlane.ConnState
-	server.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{serverCertificate},
-		ClientAuth: tls.RequireAnyClientCert,
-	}
+	server.Config.ConnContext = serverConfig.ConnContext
+	server.Config.ConnState = serverConfig.ConnState
+	server.TLS = serverConfig.TLSConfig
 	server.StartTLS()
 	listener, ok := server.Listener.Addr().(*net.TCPAddr)
 	if !ok || listener.IP == nil || !listener.IP.IsLoopback() {
@@ -289,11 +349,14 @@ func startAndroidNodeAgentFixture(request androidNodeAgentFixtureRequest) (andro
 	androidNodeAgentFixture.server = server
 	androidNodeAgentFixture.store = store
 	androidNodeAgentFixture.dataPlane = dataPlane
+	androidNodeAgentFixture.kmsClient = kmsClient
 	androidNodeAgentFixture.nodeID = request.NodeID
 	androidNodeAgentFixture.peerID = request.PeerID
 	androidNodeAgentFixture.generation = request.Generation
 	androidNodeAgentFixture.lastStatus = 0
 	androidNodeAgentFixture.lastBody = ""
+	androidNodeAgentFixture.lastProto = ""
+	androidNodeAgentFixture.lastTLS = 0
 	androidNodeAgentFixture.echoDials = 0
 	return androidNodeAgentFixtureResponse{
 		Endpoint: "https://" + server.Listener.Addr().String(), CAPEM: caPEM,
@@ -359,10 +422,10 @@ func (androidFixtureEchoTargetDialer) DialTarget(ctx context.Context, _ string, 
 	return client, nil
 }
 
-func androidFixtureServerCertificate() (tls.Certificate, string, error) {
+func androidFixtureServerIdentity(nodeID string) (agent.NodeTLSIdentity, string, *androidFixtureKMSClient, error) {
 	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return agent.NodeTLSIdentity{}, "", nil, err
 	}
 	now := time.Now()
 	rootTemplate := &x509.Certificate{
@@ -372,32 +435,49 @@ func androidFixtureServerCertificate() (tls.Certificate, string, error) {
 	}
 	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, &rootKey.PublicKey, rootKey)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return agent.NodeTLSIdentity{}, "", nil, err
+	}
+	rootCertificate, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		return agent.NodeTLSIdentity{}, "", nil, err
 	}
 	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return agent.NodeTLSIdentity{}, "", nil, err
 	}
 	serverTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(12), Subject: pkix.Name{CommonName: "XLB Android isolated Agent"},
 		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
 	}
-	serverDER, err := x509.CreateCertificate(rand.Reader, serverTemplate, rootTemplate, &serverKey.PublicKey, rootKey)
+	serverDER, err := x509.CreateCertificate(rand.Reader, serverTemplate, rootCertificate, &serverKey.PublicKey, rootKey)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return agent.NodeTLSIdentity{}, "", nil, err
 	}
-	serverPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverDER})
-	privateKeyDER, err := x509.MarshalPKCS8PrivateKey(serverKey)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	privateKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKeyDER})
-	certificate, err := tls.X509KeyPair(serverPEM, privateKeyPEM)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
+	certificate := tls.Certificate{Certificate: [][]byte{serverDER, rootDER}}
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
-	return certificate, string(caPEM), nil
+	clientCAs := x509.NewCertPool()
+	clientCAs.AddCert(rootCertificate)
+	kmsClient := &androidFixtureKMSClient{key: serverKey}
+	source, err := agent.NewKMSNodeTLSIdentitySource(kmsClient,
+		androidFixtureNodeCertificateProvider{identity: agent.NodeTLSIdentity{
+			Certificate: certificate, ClientCAs: clientCAs,
+		}}, map[string]string{nodeID: "android-fixture-kms-key"}, time.Second)
+	if err != nil {
+		return agent.NodeTLSIdentity{}, "", nil, err
+	}
+	identity, err := agent.LoadNodeTLSIdentity(context.Background(), nodeID, source)
+	if err != nil {
+		return agent.NodeTLSIdentity{}, "", nil, err
+	}
+	return identity, string(caPEM), kmsClient, nil
+}
+
+func kmsClientSignatures(client *androidFixtureKMSClient) int64 {
+	if client == nil {
+		return 0
+	}
+	return client.signatures.Load()
 }

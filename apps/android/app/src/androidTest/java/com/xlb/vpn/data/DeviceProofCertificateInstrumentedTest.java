@@ -215,6 +215,12 @@ public final class DeviceProofCertificateInstrumentedTest {
                 assertArrayEquals(payload, response);
             }
 
+            JSONObject tlsFixtureStatus = new JSONObject(DeviceProofJni.nodeAgentFixtureStatus());
+            assertTrue("Node Agent TLS identity did not use its KMS signer adapter",
+                    tlsFixtureStatus.getLong("kms_signatures") > 0);
+            assertEquals("HTTP/2.0", tlsFixtureStatus.getString("http_protocol"));
+            assertEquals("Node Agent did not negotiate TLS 1.3", 0x0304, tlsFixtureStatus.getInt("tls_version"));
+
             assertTrue(certificate.proofBridgeRunning());
 
             certificate.close();
