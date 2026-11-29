@@ -34,6 +34,57 @@ func TestProductionModeRequiresTrustedStartupConfigurationBeforeAWSAccess(t *tes
 	}
 }
 
+func TestProductionNodeStatePathRequiresProtectedAbsoluteFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("production runtime file ownership checks are not implemented on Windows")
+	}
+
+	directory := t.TempDir()
+	statePath := filepath.Join(directory, "node-state.json")
+	if err := validateProtectedNodeStatePath(statePath); err != nil {
+		t.Fatalf("validateProtectedNodeStatePath for a new protected state file = %v", err)
+	}
+	if err := validateProtectedNodeStatePath("relative/node-state.json"); err == nil {
+		t.Fatal("production runtime accepted a relative state path")
+	}
+
+	stateFile := []byte(`{"node_id":"node-a"}`)
+	if err := os.WriteFile(statePath, stateFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(statePath, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateProtectedNodeStatePath(statePath); err == nil {
+		t.Fatal("production runtime accepted a group-writable state file")
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+
+	target := filepath.Join(directory, "state-target.json")
+	if err := os.WriteFile(target, stateFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, statePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateProtectedNodeStatePath(statePath); err == nil {
+		t.Fatal("production runtime accepted a symlink state file")
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+
+	lockPath := statePath + ".service.lock"
+	if err := os.Symlink(target, lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateProtectedNodeStatePath(statePath); err == nil {
+		t.Fatal("production runtime accepted a symlink process-lock file")
+	}
+}
+
 func TestRuntimeEnvironmentForModeAcceptsOnlyExplicitModes(t *testing.T) {
 	tests := []struct {
 		mode        string
@@ -317,6 +368,38 @@ func TestProductionModeRejectsUntrustedRuntimeFilesBeforeKMSAccess(t *testing.T)
 	t.Setenv("NODE_AGENT_CAPACITY", "4")
 	if err := run(); err == nil || !strings.Contains(err.Error(), "protected regular file") {
 		t.Fatalf("run() error = %v; want untrusted runtime file to fail before KMS access", err)
+	}
+}
+
+func TestProductionModeRejectsUntrustedStateDirectoryBeforeKMSAccess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("production runtime file ownership checks are not implemented on Windows")
+	}
+
+	configPayload, err := json.Marshal(productionNodeRuntimeConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeDirectory := t.TempDir()
+	runtimePath := filepath.Join(runtimeDirectory, "runtime.json")
+	if err := os.WriteFile(runtimePath, configPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stateDirectory := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(stateDirectory, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stateDirectory, 0o770); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("NODE_AGENT_MODE", "production")
+	t.Setenv("NODE_AGENT_NODE_ID", "node-a")
+	t.Setenv("NODE_AGENT_RUNTIME_CONFIG", runtimePath)
+	t.Setenv("NODE_AGENT_STATE_PATH", filepath.Join(stateDirectory, "peer-state.json"))
+	t.Setenv("NODE_AGENT_CAPACITY", "4")
+	if err := run(); err == nil || !strings.Contains(err.Error(), "state path is not protected") {
+		t.Fatalf("run() error = %v; want untrusted state directory rejected before AWS access", err)
 	}
 }
 

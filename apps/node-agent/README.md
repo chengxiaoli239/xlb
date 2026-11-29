@@ -57,6 +57,7 @@ The Laravel/Go mTLS integration is run through `php artisan test --compact tests
 4. Add bounded audit logs, startup recovery, operation cleanup, and deployment hash verification.
 5. Run the opt-in multi-process Agent/data-plane acceptance on an isolated node; local tests alone do not prove cloud-node behavior.
 6. Complete M6 member acceptance with an isolated valid member session and two independently keyed proof-capable client identities. Ordinary Clash/Mihomo imports do not satisfy device proof.
+7. Provision `NODE_AGENT_STATE_PATH` as an absolute canonical path under an existing directory owned by root or the service user, with no group/other write access or symlink. Existing peer-store and lock files must be protected regular files; production startup checks these before KMS access. The Windows production file guard remains fail closed.
 
 ## Isolated test server
 

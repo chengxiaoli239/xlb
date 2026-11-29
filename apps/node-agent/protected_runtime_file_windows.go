@@ -7,3 +7,7 @@ package agent
 func ValidateProtectedNodeRuntimeFile(string) error {
 	return ErrInvalidNodeRuntimeConfig
 }
+
+func ValidateProtectedNodeRuntimeDirectory(string) error {
+	return ErrInvalidNodeRuntimeConfig
+}

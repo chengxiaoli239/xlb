@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -42,6 +43,11 @@ func run() error {
 	runtimeConfig, err := readRuntimeConfig(runtimeConfigPath, nodeID, runtimeEnvironment)
 	if err != nil {
 		return err
+	}
+	if runtimeEnvironment == agent.RuntimeEnvironmentProd {
+		if err := validateProtectedNodeStatePath(statePath); err != nil {
+			return err
+		}
 	}
 	certificatePath, privateKeyPath, clientCAPath, err := resolveNodeTLSCertificateFiles(
 		runtimeConfig, environmentCertificatePath, environmentPrivateKeyPath, environmentClientCAPath,
@@ -454,6 +460,24 @@ func readRuntimeConfig(path, nodeID, expectedEnvironment string) (agent.TrustedN
 	}
 
 	return config, nil
+}
+
+func validateProtectedNodeStatePath(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\x00\r\n") {
+		return errors.New("node agent state path is not protected")
+	}
+	if err := agent.ValidateProtectedNodeRuntimeDirectory(filepath.Dir(path)); err != nil {
+		return errors.New("node agent state path is not protected")
+	}
+	for _, candidate := range []string{path, path + ".lock", path + ".service.lock"} {
+		if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil || agent.ValidateProtectedNodeRuntimeFile(candidate) != nil {
+			return errors.New("node agent state path is not protected")
+		}
+	}
+
+	return nil
 }
 
 func openPeerStoreForRuntimeConfig(path, nodeID string, capacity int, config agent.TrustedNodeRuntimeConfig) (*agent.PeerStore, error) {
