@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\NodeAccessRevocationProcessor;
 use App\Services\NodePeerProvisioningDriver;
 use App\Services\NodePeerProvisioningProcessor;
 use App\Services\NodePeerProvisioningService;
@@ -258,6 +259,7 @@ class NodePeerProvisioningTest extends TestCase
             ]);
             config([
                 'node_access.driver' => 'agent',
+                'node_access.enabled' => true,
                 'node_access.provisioning_enabled' => true,
                 'node_access.agent.timeout_seconds' => 15,
                 'node_access.agent.client_certificate' => $startup['client_certificate'],
@@ -360,6 +362,24 @@ class NodePeerProvisioningTest extends TestCase
             $this->assertSame('unavailable', $service->ensureForProvenDevice(
                 'user-member', 'device-provision-1', $fingerprint,
             )['status']);
+
+            $this->deleteJson('/api/v1/me/devices/device-provision-1')
+                ->assertAccepted()->assertJsonPath('data.status', 'revocation_pending');
+            $revocationJob = DB::table('node_access_revocation_outbox')->where('peer_id', $peer->id)->first();
+            $this->assertNotNull($revocationJob);
+            $this->assertSame(2, (int) $revocationJob->generation);
+            $this->assertSame(1, app(NodeAccessRevocationProcessor::class)->processDue());
+
+            $revocation = DB::table('node_access_revocation_outbox')->where('id', $revocationJob->id)->first();
+            $this->assertSame('confirmed_test', $revocation->status);
+            $this->assertNotSame('', $revocation->acknowledgement_id);
+            $this->assertSame(0, (int) $revocation->final_upload_bytes);
+            $this->assertSame(0, (int) $revocation->final_download_bytes);
+            $this->assertDatabaseHas('node_access_peers', [
+                'id' => $peer->id, 'status' => 'revoked', 'credential_ciphertext' => null,
+                'profile_ciphertext' => null, 'bridge_endpoint' => null,
+            ]);
+            $this->assertDatabaseHas('member_devices', ['id' => 'device-provision-1', 'status' => 'revoked']);
         } finally {
             $status = proc_get_status($server);
             $shutdownDeadline = microtime(true) + 2.0;

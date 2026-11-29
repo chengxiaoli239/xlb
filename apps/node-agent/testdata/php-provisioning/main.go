@@ -83,6 +83,8 @@ func main() {
 			if err := writeClientReport(files.clientReport, request.TLS, request.URL.Path); err != nil {
 				fail("write mTLS request report")
 			}
+		}
+		if request.Method == http.MethodPost && request.URL.Path == "/v1/member-peers/revoke" {
 			defer func() {
 				go func() {
 					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
