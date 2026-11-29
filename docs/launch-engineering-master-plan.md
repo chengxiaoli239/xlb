@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**14:15 M6 fixture teardown race 修复 + `dcccb58` CI 终态**：`dcccb58` 的 hosted CI `46231925432` 全 8 jobs 成功，Android、Node Agent、Laravel MySQL/PostgreSQL、Web/API、ops、静态检查/制品证明均通过。其上一轮 Node Agent 测试报 `t.TempDir RemoveAll` 目录非空；根因为 HTTP/2 connection-state 回调仍可能写 peer-store，测试 teardown 现关闭 server 后 wait 所有连接 `StateClosed/StateHijacked`。定向 race case 100/100、全 Go race 234/6、vet/build 通过。CI 另一次初跑 MySQL provisioning outbox 显示短暂 `retry` 而新 run 通过；该瞬时业务现象尚未解释，继续观察但不阻止本次已全绿阶段。下一步将 teardown race 修复作为独立阶段推送，然后推进 M6 双身份/真机证据与剩余上线门。
+
 **13:58 M6 Android→隔离 KMS 节点 tunnel/revoke 单 AVD 通过**：复用现有 KMS/IAM 建一台 `t3.small`、60min、当前终端 `/32:443` 临时节点。Android AVD 得到 `confirmed_test` provisioning/Keystore proof/profile，TUN egress IP 与节点公网 IP 一致，主撤权 receipt 双向 final bytes 非零，旧流关闭、VPN Network 在 bounded check 内消失，`OK (1 test)`。短时 TCP SYN/FIN/RST 观测显示 Agent loopback 先发 FIN，HAProxy 随后转发关闭；无 TLS payload 采集。首轮撤权超时定位为 remote-acceptance-only health interval 60s 与 10s 断言不匹配，已降到 1s；普通会员 10s 策略未动，JVM/lint/build 与修正后远端 AVD 测试通过。Agent inactive、sessions/AVD 关闭、证书清理；精确栈已删并核验 EC2 terminated/存储/接口/SG/Scheduler 无残留。单 AVD confirmed_test 不满足双 proof identity/真机或生产放行；总门仍 5/12（42%），Android/M6 2/3。下一步完成本阶段提交/CI，再推进双独立设备身份拒绝和其他模块未过门。
 
 **13:18 M6 Android/Node TLS path source audit**：Android JNI proof bridge 调用与 Node Agent 单一 `bridge.Bridge` 实现相同 TLS 1.3、CA roots/SNI、proof client certificate、HTTP/2 ALPN/transport；Node Agent server 也匹配 TLS 1.3 + client cert + h2。未发现需要放宽安全校验的客户端参数差异。结合 AVD 本机 Android Keystore/TUN/撤权通过及远端 stage 8 early-close，下一步只做一轮有判别力的节点侧双接口 TCP/TLS 包元数据采集，区分 public ingress/HAProxy/Agent loopback 谁先关闭；不再无新观测重复同一 harness。

@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -154,6 +155,17 @@ func TestProofBridgeCompletesHTTP2MTLSWithKMSBackedNodeSigner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var closedConnections sync.WaitGroup
+	originalConnState := server.ConnState
+	server.ConnState = func(connection net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			closedConnections.Add(1)
+		}
+		originalConnState(connection, state)
+		if state == http.StateClosed || state == http.StateHijacked {
+			closedConnections.Done()
+		}
+	}
 	var remoteStatus atomic.Int32
 	baseHandler := server.Handler
 	server.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -174,6 +186,7 @@ func TestProofBridgeCompletesHTTP2MTLSWithKMSBackedNodeSigner(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Error("KMS-backed Node Agent data-plane server did not stop")
 		}
+		closedConnections.Wait()
 	})
 
 	deviceCertificate, err := agent.NewDeviceCertificate(agent.DeviceCertificateIdentity{
