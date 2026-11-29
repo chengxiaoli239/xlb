@@ -144,6 +144,46 @@ class NodePeerUsageReconcilerTest extends TestCase
         $this->assertSame($baseline, (float) DB::table('entitlements')->where('user_id', 'user-member')->value('data_used_gb'));
     }
 
+    public function test_late_final_revocation_receipt_cannot_overwrite_a_reclaimed_outbox_lease(): void
+    {
+        $peerId = $this->createPeer();
+        config(['node_access.enabled' => true, 'node_access.driver' => 'agent']);
+        $peerBeforeRevocation = DB::table('node_access_peers')->where('id', $peerId)->first();
+        app(NodePeerRevocationRequestService::class)->request($peerBeforeRevocation, 'device_removed');
+        $job = DB::table('node_access_revocation_outbox')->where('peer_id', $peerId)->first();
+        $replacementLockToken = '11111111-1111-4111-8111-111111111111';
+        $this->mock(NodePeerRevocationDriver::class)->shouldReceive('revoke')->once()
+            ->andReturnUsing(function ($node, $peer, string $requestId, int $generation) use (
+                $job,
+                $replacementLockToken,
+            ): array {
+                DB::table('node_access_revocation_outbox')->where('id', $job->id)->update([
+                    'status' => 'processing', 'attempts' => 2, 'lock_token' => $replacementLockToken,
+                    'lease_expires_at' => now()->addMinute()->utc()->toIso8601String(),
+                ]);
+
+                return [
+                    'node_id' => $node->id, 'peer_id' => $peer->id, 'request_id' => $requestId,
+                    'generation' => $generation, 'acknowledgement_id' => 'late-revocation-ack',
+                    'upload_bytes' => 5000, 'download_bytes' => 7000, 'confirmation_status' => 'confirmed_test',
+                ];
+            });
+
+        $this->assertSame(1, app(NodeAccessRevocationProcessor::class)->processDue());
+
+        $peer = DB::table('node_access_peers')->where('id', $peerId)->first();
+        $currentJob = DB::table('node_access_revocation_outbox')->where('id', $job->id)->first();
+        $this->assertSame('revocation_pending', $peer->status);
+        $this->assertSame('usage-peer-secret', Crypt::decryptString($peer->credential_ciphertext));
+        $this->assertSame(0, (int) $peer->upload_bytes);
+        $this->assertSame(0, (int) $peer->download_bytes);
+        $this->assertSame('processing', $currentJob->status);
+        $this->assertSame($replacementLockToken, $currentJob->lock_token);
+        $this->assertNull($currentJob->acknowledgement_id);
+        $this->assertNull($currentJob->final_upload_bytes);
+        $this->assertNull($currentJob->final_download_bytes);
+    }
+
     private function createPeer(): string
     {
         $now = now()->utc()->toIso8601String();

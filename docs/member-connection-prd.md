@@ -4,7 +4,7 @@
 
 ## 开发进度（2026-11-29）
 
-**2026-11-29 15:00 M6 错配撤权回执 fail-closed 回归（离线通过，不计放行门）**：新增 PHP processor feature 用例：Agent 回传正确 node/peer/request、但 generation 超出当前撤权代次时，处理器将 outbox 留在 retry，拒绝写入伪造的正向 final bytes/ack ID，peer 仍为 `revocation_pending`、凭据与 profile 保留，会员 entitlement 用量不变。`NodePeerUsageReconcilerTest` 5/5、38 assertions，Pint 通过。该用例是处理器与 mock receipt 的离线安全边界，不等于真实节点撤权/断流；前一阶段 Go mTLS fixture 的有效 `confirmed_test` receipt 为零字节，也不表示发生隧道流量。上线门仍 5/12（42%）；模块比例不变。下一步运行 PHP 全套和主线 CI，随后转到不依赖节点材料的候选发布链/Android 本机失败恢复等 Q1/Q2 项。
+**2026-11-29 15:03 M6 错配/迟到撤权回执 fail-closed 回归（离线通过，不计放行门）**：新增 PHP processor feature 覆盖两种边界：generation 错配的回执不得写入伪造的正向 final bytes/ack ID，peer 保持 `revocation_pending`、凭据与 profile 保留、entitlement 用量不变并排入 retry；同一 outbox lease 被新 worker 接管后，旧 worker 返回的有效回执不能覆盖新 lock token 或撤销 peer。`NodePeerUsageReconcilerTest` 6/6、49 assertions，PHP 全套 287 项中 285 通过、2 跳过、2,573 assertions，Pint 通过。该阶段是本地处理器/mocked receipt 的 fail-closed 证据，不等于真实节点撤权/断流；前一阶段 Go mTLS fixture 的 `confirmed_test` receipt final bytes 为零，不表示发生隧道流量。上线门仍 5/12（42%）；模块比例不变。下一步等待最新主线 CI 结果，同时继续检查候选发布链/Android 本机失败恢复等可离线项目。
 
 **2026-11-29 14:56 M6 会员移除→Node Agent mTLS 撤权 receipt（离线通过，不计放行门）**：本机 PHP→Go fixture 现在在 provisioning 后继续服务撤权请求；同一集成测试从会员 DELETE 产生 `device_removed` outbox，经受 TLS 1.3/mTLS 的 Go Node Agent 撤权，再核对 request/ack ID、generation=2、`confirmed_test`、最终上传/下载快照、peer 凭据/profile 清除和设备最终标记 revoked。没有隧道 session 或实际字节，final bytes 为 0；这只证明本机撤权 API/receipt 持久化路径，不证明连接断流或真实流量单调性。定向 1/1、79 assertions；Node provisioning + member-device 29/29、399 assertions；Laravel 全套 285 项中 283 通过、2 跳过、2,548 assertions；Node Agent race suite 通过、Pint 通过。总上线门仍 5/12（42%），模块仍 Android/M6 2/3、Web/API+支付 1/2、Node Agent 1/2、发布运维 1/3。下一步补 API/Agent 失败或迟到撤权回执不误撤权的端到端断言；正字节与活动连接关闭仍由隔离节点/真实回执验收。
 
