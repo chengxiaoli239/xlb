@@ -114,6 +114,7 @@ public final class DeviceProofCertificate implements AutoCloseable {
             case 1: reason = "Node socket protection failed"; break;
             case 2: reason = "Node TLS or transport connection failed"; break;
             case 3: reason = "Node rejected the proof connection"; break;
+            case 4: reason = "Android Keystore signer failed during TLS"; break;
             default: reason = "Proof connection failed at an unknown stage";
         }
         Log.e(PROOF_BRIDGE_TAG, reason);

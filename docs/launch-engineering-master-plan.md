@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**11:31 M6 stage 分类首轮远端回执（未通过）**：同一获批窗口 `xlb-lab-us-20261129-m6diag1` 为 `t3.small`、60 分钟、唯一 `/32` 入站；KMS-backed Node Agent mTLS `/healthz`=ok、Android runner 再度到 proof bridge 前置，但 remote CONNECT 仍 SOCKS `5`。新 Debug log 将失败分到 stage 2（Node TLS/transport），Node Agent journal 同时记录 TLS handshake EOF；活动会话 0/容量 3。没有 TUN egress/revoke/final-byte。追加 stage 4（Android Keystore signer callback failure）做细分后，本机 Node Agent race 227、proofbridge Go 8、JDK 21 Android build/JVM/lint 通过；stage 4 还未远端执行。窗口 TTL 到 04:05:28Z。下一步同一窗口仅跑一次 stage 4 版本定位，随后立即按回执回收。
+
 **10:57 M6 proof bridge 脱敏故障分类（离线验收）**：给 Android Debug 增加无凭证故障类别，区分 socket protect、Node Agent TLS/transport 与 Agent rejection。CI 前本机 Node Agent race suite 227 项、proofbridge Go 8 项和 JDK 21 Android Debug/AndroidTest/JVM/lint 均通过。没有 AWS 资源或新的远端回执。下一步复用已有授权启动一台短 TTL 隔离节点，仅跑一次 AVD harness 取得具体失败 stage；按该证据修复后才继续 egress/revoke/final-byte。
 
 **10:31 M6 socket 保护诊断与窗口收尾（结果未通过）**：xlb-ops STS 已实测恢复，原 `xlb-lab-us-20261129-m6uuid2` 单节点窗口按用户授权只延长一次约 70 分钟，没有重建。Android AVD 取得 provisioning receipt、Keystore proof、profile 和 system TUN route；VPN Network 可连接本机 proof bridge SOCKS，节点 socket 样本能观察到经 9444 的连接，节点本机 hostname/fixed-IP HTTPS canary 都返回 200。加入 Android proof bridge node-dial `VpnService.protect(fd)` 回调后，Node Agent race tests 226 项、bridge 集成回归和 JDK 21 Android Debug/AndroidTest/JVM/lint 通过；真实 harness 仍在 SOCKS CONNECT 回 `5` 并伴随 Agent TLS EOF，未取得 Android egress IP、撤权回执或 final bytes。Node Agent 已停止，精确栈删除 waiter 成功；最终 AWS 回执为 stack absent、EC2 terminated、EBS absent、SG/关联 ENI absent、Scheduler absent。没有改 IAM/KMS/业务服务器；未查账单。M6 与首发放行仍 5/12（42%）。下一步是离线提升 signer/mTLS/TLS 和 Node Agent CONNECT 错误可诊断性并补回归，再决定下一窗口测试，不重复盲目现场复测。

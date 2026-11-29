@@ -42,6 +42,7 @@ const (
 	FailureSocketProtection FailureStage = iota + 1
 	FailureRemoteTransport
 	FailureRemoteRejected
+	FailureClientSigner
 )
 
 type Bridge struct {

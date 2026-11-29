@@ -3,6 +3,7 @@ package main
 /*
 #include <stdlib.h>
 #include "callbacks.h"
+void XlbAndroidReportProofBridgeFailure(int stage);
 */
 import "C"
 
@@ -21,6 +22,7 @@ import (
 	"unsafe"
 
 	agent "xlb/node-agent"
+	nodebridge "xlb/node-agent/bridge"
 )
 
 var androidDeviceCertificateMu sync.Mutex
@@ -37,6 +39,7 @@ func (signer *androidKeyStoreSigner) Public() crypto.PublicKey {
 func (signer *androidKeyStoreSigner) Sign(_ io.Reader, digest []byte, options crypto.SignerOpts) ([]byte, error) {
 	if signer == nil || signer.publicKey == nil || options == nil || options.HashFunc() != crypto.SHA256 ||
 		len(digest) != sha256.Size {
+		C.XlbAndroidReportProofBridgeFailure(C.int(nodebridge.FailureClientSigner))
 		return nil, errors.New("Android Keystore signer requires a SHA-256 digest")
 	}
 	signature := make([]byte, 80)
@@ -45,10 +48,12 @@ func (signer *androidKeyStoreSigner) Sign(_ io.Reader, digest []byte, options cr
 		(*C.uchar)(unsafe.Pointer(&signature[0])), C.int(len(signature)),
 	)
 	if signedLength < 1 || int(signedLength) > len(signature) {
+		C.XlbAndroidReportProofBridgeFailure(C.int(nodebridge.FailureClientSigner))
 		return nil, errors.New("Android Keystore signing callback failed")
 	}
 	signature = signature[:int(signedLength)]
 	if !ecdsa.VerifyASN1(signer.publicKey, digest, signature) {
+		C.XlbAndroidReportProofBridgeFailure(C.int(nodebridge.FailureClientSigner))
 		return nil, errors.New("Android Keystore signature does not match its public key")
 	}
 	return signature, nil
