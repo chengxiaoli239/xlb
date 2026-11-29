@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**15:09 首发候选预检**：最新主线 CI `46236388304` 全部 8 jobs success；GitHub release Environment 的 reviewer/main allowlist preflight 通过，但环境 secrets 与 variables 名称清单均为空，signed candidate 缺 release keystore/password/alias/API origin。当前 ADB 没有在线设备。总门保持 5/12（42%）；模块门 Android/M6 2/3、Web/API+支付 1/2、Node Agent 1/2、发布运维 1/3。用户动作：在 `android-release-candidate` Environment 中安全配置 4 项签名 secrets 与 `XLB_ANDROID_RELEASE_API_BASE_URL` variable；不要发送值到聊天或提交仓库。真实节点/双设备、商户沙箱、合规和 staging 材料仍各自未齐；AI 继续离线工作。
+
 **15:03 M6 错配/迟到 revoke receipt fail-closed**：Laravel feature 验证 generation 错配的正字节 receipt 进入 retry、不写入 ack/final byte、不撤销 peer/清除凭据且不计量；另验证旧 worker 在 lease 被接管后返回的有效回执不能覆盖新 lock token。`NodePeerUsageReconcilerTest` 6/6、49 assertions；PHP 全套 287 项（285 pass、2 skipped、2,573 assertions），Pint 通过。此为本地 processor/mock 边界，不证明节点断流；总门和模块比例维持 5/12（42%）。最新主线 CI 正在跑，之后继续候选发布链/Android 离线失败恢复。
 
 **14:56 M6 member remove→Node Agent mTLS revoke receipt**：本机 PHP→Go TLS fixture 在会员 DELETE 后处理真实 Agent `/revoke`，同一回归核对配对 request/ack ID、generation 2、`confirmed_test`、final byte snapshot、peer 凭据/profile 擦除和设备撤销状态。定向 1/1、79 assertions；PHP 相关套件 29/29、399 assertions；全 Laravel 285 项（283 pass、2 skipped、2,548 assertions），Node Agent `go test -race ./...` 与 Pint 通过。fixture 没有活动隧道和实际数据，final bytes=0；不构成断流或正字节计量证据。总门仍 5/12（42%），模块比例不变。下一步验证节点拒绝/迟到/错配的撤权回执时不清除 peer 或设备身份，再转到真节点窗口验正字节与活动流关闭。
