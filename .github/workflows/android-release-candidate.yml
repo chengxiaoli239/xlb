@@ -110,11 +110,12 @@ jobs:
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
           chmod 600 "$keystore_path"
           test -s "$keystore_path"
-          echo "XLB_ANDROID_RELEASE_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
+          echo "Keystore restored to $keystore_path"
 
       - name: Build signed release candidate
         working-directory: apps/android
         env:
+          XLB_ANDROID_RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/xlb-android-release.jks
           XLB_ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.XLB_ANDROID_RELEASE_STORE_PASSWORD }}
           XLB_ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.XLB_ANDROID_RELEASE_KEY_ALIAS }}
           XLB_ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.XLB_ANDROID_RELEASE_KEY_PASSWORD }}
