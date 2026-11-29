@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**15:00 M6 错配 revoke receipt fail-closed**：新增 Laravel feature 验证 Agent 回执 generation 不匹配时，撤权 outbox 进入 retry，peer 仍待撤权且凭据/profile 保留，不结算回执中伪造的最终字节；`NodePeerUsageReconcilerTest` 5/5、38 assertions，Pint 通过。该项只验证本地拒绝条件，不代表节点确认断流。总门 5/12（42%）和模块门计数不变。下一步跑 PHP 全套并查看刚推送阶段的 CI，再移至发布候选/Android 失败恢复等可离线关键路径。
+
 **14:56 M6 member remove→Node Agent mTLS revoke receipt**：本机 PHP→Go TLS fixture 在会员 DELETE 后处理真实 Agent `/revoke`，同一回归核对配对 request/ack ID、generation 2、`confirmed_test`、final byte snapshot、peer 凭据/profile 擦除和设备撤销状态。定向 1/1、79 assertions；PHP 相关套件 29/29、399 assertions；全 Laravel 285 项（283 pass、2 skipped、2,548 assertions），Node Agent `go test -race ./...` 与 Pint 通过。fixture 没有活动隧道和实际数据，final bytes=0；不构成断流或正字节计量证据。总门仍 5/12（42%），模块比例不变。下一步验证节点拒绝/迟到/错配的撤权回执时不清除 peer 或设备身份，再转到真节点窗口验正字节与活动流关闭。
 
 **14:48 M6 member HTTP→本机 Node Agent mTLS**：`NodePeerProvisioningTest` 已覆盖会员 challenge/authorize 的 P-256 proof、旧 installation 首次补绑、provisioning outbox、本机 Go Agent TLS 1.3/mTLS receipt，以及同一安装重新 challenge 后通过会员 API 返回 ready profile/凭据。定向 1/1、68 assertions；和 `MemberDeviceApiTest` 合计 29/29、388 assertions，Pint 通过。证据限本机测试 DB、OpenSSL 生成 key 和 Go fixture，不代表 Android Keystore、真实节点、会员数据流或撤权断流；首发总门/模块门比例不变（5/12 = 42%；Android/M6 2/3，Web/API+支付 1/2，Node Agent 1/2，发布运维 1/3）。下一步继续离线补强会员授权与撤权回执/代次关联测试，真实双机与节点证据按窗口验收。

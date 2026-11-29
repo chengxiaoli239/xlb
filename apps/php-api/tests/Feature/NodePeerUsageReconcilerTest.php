@@ -112,6 +112,38 @@ class NodePeerUsageReconcilerTest extends TestCase
         ]);
     }
 
+    public function test_mismatched_final_revocation_receipt_retries_without_revoking_or_settling_usage(): void
+    {
+        $peerId = $this->createPeer();
+        config(['node_access.enabled' => true, 'node_access.driver' => 'agent']);
+        $baseline = (float) DB::table('entitlements')->where('user_id', 'user-member')->value('data_used_gb');
+        $peerBeforeRevocation = DB::table('node_access_peers')->where('id', $peerId)->first();
+        app(NodePeerRevocationRequestService::class)->request($peerBeforeRevocation, 'device_removed');
+        $job = DB::table('node_access_revocation_outbox')->where('peer_id', $peerId)->first();
+        $this->mock(NodePeerRevocationDriver::class)->shouldReceive('revoke')->once()->andReturn([
+            'node_id' => 'node-test-1', 'peer_id' => $peerId, 'request_id' => $job->id,
+            'generation' => (int) $job->generation + 1, 'acknowledgement_id' => 'wrong-generation-ack',
+            'upload_bytes' => 5000, 'download_bytes' => 7000, 'confirmation_status' => 'confirmed_test',
+        ]);
+
+        $this->assertSame(1, app(NodeAccessRevocationProcessor::class)->processDue());
+
+        $peer = DB::table('node_access_peers')->where('id', $peerId)->first();
+        $retry = DB::table('node_access_revocation_outbox')->where('id', $job->id)->first();
+        $this->assertSame('revocation_pending', $peer->status);
+        $this->assertSame(2, (int) $peer->generation);
+        $this->assertSame('usage-peer-secret', Crypt::decryptString($peer->credential_ciphertext));
+        $this->assertSame('sandbox profile', Crypt::decryptString($peer->profile_ciphertext));
+        $this->assertSame(0, (int) $peer->upload_bytes);
+        $this->assertSame(0, (int) $peer->download_bytes);
+        $this->assertSame('retry', $retry->status);
+        $this->assertSame('provider_error', $retry->last_error_code);
+        $this->assertNull($retry->acknowledgement_id);
+        $this->assertNull($retry->final_upload_bytes);
+        $this->assertNull($retry->final_download_bytes);
+        $this->assertSame($baseline, (float) DB::table('entitlements')->where('user_id', 'user-member')->value('data_used_gb'));
+    }
+
     private function createPeer(): string
     {
         $now = now()->utc()->toIso8601String();
