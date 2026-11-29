@@ -28,11 +28,21 @@ type Config struct {
 	RemoteURL         string
 	RemoteDialAddress string
 	ProtectSocket     func(uintptr) error
+	OnFailure         func(FailureStage)
 	ServerRoots       *x509.CertPool
 	DeviceCertificate tls.Certificate
 	LocalUsername     string
 	LocalPassword     string
 }
+
+// FailureStage is a deliberately coarse, credential-free diagnostic signal.
+type FailureStage uint8
+
+const (
+	FailureSocketProtection FailureStage = iota + 1
+	FailureRemoteTransport
+	FailureRemoteRejected
+)
 
 type Bridge struct {
 	identity  agent.DeviceCertificateIdentity
@@ -57,6 +67,7 @@ type Bridge struct {
 	listener      net.Listener
 	localUser     []byte
 	localPass     []byte
+	onFailure     func(FailureStage)
 }
 
 func New(config Config) (*Bridge, error) {
@@ -121,7 +132,13 @@ func newWithHeartbeatInterval(config Config, heartbeatInterval time.Duration) (*
 		dialer.Control = func(_, _ string, raw syscall.RawConn) error {
 			var protectErr error
 			if err := raw.Control(func(fd uintptr) { protectErr = config.ProtectSocket(fd) }); err != nil {
+				if config.OnFailure != nil {
+					config.OnFailure(FailureSocketProtection)
+				}
 				return err
+			}
+			if protectErr != nil && config.OnFailure != nil {
+				config.OnFailure(FailureSocketProtection)
 			}
 			return protectErr
 		}
@@ -149,7 +166,7 @@ func newWithHeartbeatInterval(config Config, heartbeatInterval time.Duration) (*
 		transport: transport, ctx: ctx, cancel: cancel,
 		localClients: make(map[net.Conn]struct{}),
 		localUser:    []byte(config.LocalUsername), localPass: []byte(config.LocalPassword),
-		heartbeatTick: heartbeatInterval,
+		heartbeatTick: heartbeatInterval, onFailure: config.OnFailure,
 	}
 	go bridge.heartbeatLoop()
 	return bridge, nil
@@ -464,6 +481,7 @@ func (bridge *Bridge) openTunnel(local net.Conn, host string, port uint16) error
 	}()
 	response, err := bridge.client.Do(request)
 	if err != nil {
+		bridge.reportFailure(FailureRemoteTransport)
 		cancel()
 		_ = pipeReader.CloseWithError(err)
 		_ = pipeWriter.CloseWithError(err)
@@ -471,6 +489,7 @@ func (bridge *Bridge) openTunnel(local net.Conn, host string, port uint16) error
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		bridge.reportFailure(FailureRemoteRejected)
 		cancel()
 		_ = pipeReader.Close()
 		_ = pipeWriter.Close()
@@ -500,6 +519,12 @@ func (bridge *Bridge) openTunnel(local net.Conn, host string, port uint16) error
 	_ = pipeWriter.Close()
 	<-uplink
 	return nil
+}
+
+func (bridge *Bridge) reportFailure(stage FailureStage) {
+	if bridge.onFailure != nil {
+		bridge.onFailure(stage)
+	}
 }
 
 func (bridge *Bridge) endpoint(path string, query url.Values) string {

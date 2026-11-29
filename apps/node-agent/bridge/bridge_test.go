@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -389,6 +390,74 @@ func TestSOCKSBridgeRequiresConfiguredUserPassword(t *testing.T) {
 		t.Fatalf("valid credentials reply=%v err=%v", authReply, err)
 	}
 	_ = valid.Close()
+}
+
+func TestProofBridgeReportsRemoteTransportFailureAsCoarseStage(t *testing.T) {
+	_, roots := newBridgeTestServerCertificate(t)
+	deviceKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deviceCertificate, err := agent.NewDeviceCertificate(agent.DeviceCertificateIdentity{
+		NodeID: "node-diagnostic-test", PeerID: "peer-diagnostic-test", DeviceID: "device-diagnostic-test",
+		PeerGeneration: 1, DeviceGeneration: 1,
+	}, deviceKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failures := make(chan FailureStage, 2)
+	proxy, err := New(Config{
+		ListenAddress: "127.0.0.1:0", RemoteURL: "https://127.0.0.1:1", ServerRoots: roots,
+		DeviceCertificate: deviceCertificate,
+		OnFailure:         func(stage FailureStage) { failures <- stage },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	if err := proxy.openTunnel(server, "example.com", 443); err == nil {
+		t.Fatal("unreachable Node Agent unexpectedly opened a tunnel")
+	}
+	select {
+	case stage := <-failures:
+		if stage != FailureRemoteTransport {
+			t.Fatalf("failure stage=%d, want remote transport", stage)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("remote transport failure was not classified")
+	}
+
+	protectionFailures := make(chan FailureStage, 2)
+	protectedProxy, err := New(Config{
+		ListenAddress: "127.0.0.1:0", RemoteURL: "https://127.0.0.1:1", ServerRoots: roots,
+		DeviceCertificate: deviceCertificate,
+		ProtectSocket: func(uintptr) error {
+			return errors.New("synthetic protect denial")
+		},
+		OnFailure: func(stage FailureStage) { protectionFailures <- stage },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer protectedProxy.Close()
+	protectedClient, protectedServer := net.Pipe()
+	defer protectedClient.Close()
+	defer protectedServer.Close()
+	if err := protectedProxy.openTunnel(protectedServer, "example.com", 443); err == nil {
+		t.Fatal("socket protection denial unexpectedly opened a tunnel")
+	}
+	select {
+	case stage := <-protectionFailures:
+		if stage != FailureSocketProtection {
+			t.Fatalf("failure stage=%d, want socket protection", stage)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("socket protection failure was not classified")
+	}
 }
 
 func dialSOCKSAuthTest(t *testing.T, address string, methods []byte) net.Conn {

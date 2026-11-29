@@ -30,6 +30,8 @@ static JavaVM *vm;
 static jobject protector;
 static pthread_mutex_t protector_mutex = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int vpn_tun_active = ATOMIC_VAR_INIT(0);
+static jclass proof_bridge_diagnostic_class;
+static pthread_mutex_t proof_bridge_diagnostic_mutex = PTHREAD_MUTEX_INITIALIZER;
 static jobject digest_signer_callback;
 static pthread_mutex_t digest_signer_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -73,6 +75,50 @@ int XlbAndroidProtectSocket(int fd) {
     if (atomic_load(&vpn_tun_active) == 0) return 1;
     if (vm == NULL) return 0;
     return protect_socket(fd);
+}
+
+static void set_proof_bridge_diagnostic_class(JNIEnv *env, jclass cls) {
+    jclass replacement = cls == NULL ? NULL : (*env)->NewGlobalRef(env, cls);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    pthread_mutex_lock(&proof_bridge_diagnostic_mutex);
+    if (proof_bridge_diagnostic_class != NULL) {
+        (*env)->DeleteGlobalRef(env, proof_bridge_diagnostic_class);
+    }
+    proof_bridge_diagnostic_class = replacement;
+    pthread_mutex_unlock(&proof_bridge_diagnostic_mutex);
+}
+
+static void clear_proof_bridge_diagnostic_class(JNIEnv *env) {
+    pthread_mutex_lock(&proof_bridge_diagnostic_mutex);
+    if (proof_bridge_diagnostic_class != NULL) {
+        (*env)->DeleteGlobalRef(env, proof_bridge_diagnostic_class);
+        proof_bridge_diagnostic_class = NULL;
+    }
+    pthread_mutex_unlock(&proof_bridge_diagnostic_mutex);
+}
+
+void XlbAndroidReportProofBridgeFailure(int stage) {
+    if (vm == NULL) return;
+    JNIEnv *env = NULL;
+    int detach = 0;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if (attach_current_thread(vm, &env) != JNI_OK) return;
+        detach = 1;
+    }
+    pthread_mutex_lock(&proof_bridge_diagnostic_mutex);
+    jclass callback_class = proof_bridge_diagnostic_class == NULL ? NULL
+            : (jclass)(*env)->NewLocalRef(env, proof_bridge_diagnostic_class);
+    pthread_mutex_unlock(&proof_bridge_diagnostic_mutex);
+    if (callback_class != NULL) {
+        jmethodID method = (*env)->GetStaticMethodID(env, callback_class,
+                "reportNativeProofBridgeFailure", "(I)V");
+        if (method != NULL) (*env)->CallStaticVoidMethod(env, callback_class, method, (jint)stage);
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        (*env)->DeleteLocalRef(env, callback_class);
+    } else if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+    if (detach) (*vm)->DetachCurrentThread(vm);
 }
 
 int xlb_install_java_signer(void *raw_env, void *raw_signer) {
@@ -299,10 +345,10 @@ static jstring result_string(JNIEnv *env, char *result) {
 JNIEXPORT jstring JNICALL Java_com_xlb_vpn_data_DeviceProofCertificate_nativeStartProofBridge(
         JNIEnv *env, jclass cls, jstring remote_url, jstring ca_bundle,
         jstring local_username, jstring local_password) {
-    (void)cls;
     if (remote_url == NULL || ca_bundle == NULL || local_username == NULL || local_password == NULL) {
         return (*env)->NewStringUTF(env, "bridge configuration is required");
     }
+    set_proof_bridge_diagnostic_class(env, cls);
     const char *remote_value = (*env)->GetStringUTFChars(env, remote_url, NULL);
     const char *ca_value = (*env)->GetStringUTFChars(env, ca_bundle, NULL);
     const char *username_value = (*env)->GetStringUTFChars(env, local_username, NULL);
@@ -354,9 +400,9 @@ JNIEXPORT jstring JNICALL Java_com_xlb_vpn_tunnel_MihomoCore_nativeLoadMemberBri
 
 JNIEXPORT void JNICALL Java_com_xlb_vpn_data_DeviceProofCertificate_nativeStopProofBridge(
         JNIEnv *env, jclass cls) {
-    (void)env;
     (void)cls;
     XlbStopAndroidProofBridge();
+    clear_proof_bridge_diagnostic_class(env);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_xlb_vpn_data_DeviceProofCertificate_nativeProofBridgeRunning(

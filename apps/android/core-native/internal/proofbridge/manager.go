@@ -41,19 +41,21 @@ func NewManager() *Manager {
 
 func (manager *Manager) Start(listenAddress, remoteURL, caBundle, localUsername, localPassword string,
 	certificate tls.Certificate) error {
-	return manager.start(listenAddress, remoteURL, caBundle, localUsername, localPassword, certificate, nil)
+	return manager.start(listenAddress, remoteURL, caBundle, localUsername, localPassword, certificate, nil, nil)
 }
 
 func (manager *Manager) StartWithSocketProtector(listenAddress, remoteURL, caBundle, localUsername, localPassword string,
-	certificate tls.Certificate, protectSocket func(uintptr) error) error {
+	certificate tls.Certificate, protectSocket func(uintptr) error, onFailure func(nodebridge.FailureStage)) error {
 	if protectSocket == nil {
 		return errors.New("proof bridge socket protector is required")
 	}
-	return manager.start(listenAddress, remoteURL, caBundle, localUsername, localPassword, certificate, protectSocket)
+	return manager.start(listenAddress, remoteURL, caBundle, localUsername, localPassword, certificate,
+		protectSocket, onFailure)
 }
 
 func (manager *Manager) start(listenAddress, remoteURL, caBundle, localUsername, localPassword string,
-	certificate tls.Certificate, protectSocket func(uintptr) error) error {
+	certificate tls.Certificate, protectSocket func(uintptr) error,
+	onFailure func(nodebridge.FailureStage)) error {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 
@@ -91,6 +93,7 @@ func (manager *Manager) start(listenAddress, remoteURL, caBundle, localUsername,
 		ListenAddress:     listenAddress,
 		RemoteURL:         remoteURL,
 		ProtectSocket:     protectSocket,
+		OnFailure:         onFailure,
 		ServerRoots:       serverRoots,
 		DeviceCertificate: certificate,
 		LocalUsername:     localUsername,

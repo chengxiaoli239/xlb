@@ -3,6 +3,7 @@ package main
 /*
 #include <stdlib.h>
 int XlbAndroidProtectSocket(int fd);
+void XlbAndroidReportProofBridgeFailure(int stage);
 */
 import "C"
 
@@ -10,6 +11,7 @@ import (
 	"errors"
 
 	"xlb/android/core/internal/proofbridge"
+	nodebridge "xlb/node-agent/bridge"
 )
 
 var androidProofBridgeManager = proofbridge.NewManager()
@@ -25,7 +27,7 @@ func startAndroidProofBridge(remoteURL, caBundle, localUsername, localPassword s
 
 	return androidProofBridgeManager.StartWithSocketProtector(
 		proofbridge.ListenAddress, remoteURL, caBundle, localUsername, localPassword, certificate,
-		protectAndroidSocket)
+		protectAndroidSocket, reportAndroidProofBridgeFailure)
 }
 
 func protectAndroidSocket(fd uintptr) error {
@@ -33,6 +35,10 @@ func protectAndroidSocket(fd uintptr) error {
 		return errors.New("Android VPN service could not protect proof bridge socket")
 	}
 	return nil
+}
+
+func reportAndroidProofBridgeFailure(stage nodebridge.FailureStage) {
+	C.XlbAndroidReportProofBridgeFailure(C.int(stage))
 }
 
 func stopAndroidProofBridge() {

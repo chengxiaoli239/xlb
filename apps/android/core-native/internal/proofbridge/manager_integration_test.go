@@ -22,6 +22,7 @@ import (
 	"time"
 
 	agent "xlb/node-agent"
+	nodebridge "xlb/node-agent/bridge"
 )
 
 func TestManagerAuthenticatesLocalSOCKSAndForwardsThroughAuthorizedNodePeer(t *testing.T) {
@@ -80,10 +81,13 @@ func TestManagerAuthenticatesLocalSOCKSAndForwardsThroughAuthorizedNodePeer(t *t
 	localUsername := "isolated-proofbridge-user"
 	localPassword := "isolated-proofbridge-password"
 	protectedSockets := 0
+	var failureStages []nodebridge.FailureStage
 	if err := manager.StartWithSocketProtector("127.0.0.1:0", serverURL, trustedCAPEM,
 		localUsername, localPassword, deviceCertificate, func(uintptr) error {
 			protectedSockets++
 			return nil
+		}, func(stage nodebridge.FailureStage) {
+			failureStages = append(failureStages, stage)
 		}); err != nil {
 		t.Fatalf("start isolated proof bridge: %v", err)
 	}
@@ -131,6 +135,9 @@ func TestManagerAuthenticatesLocalSOCKSAndForwardsThroughAuthorizedNodePeer(t *t
 	}
 	if protectedSockets == 0 {
 		t.Fatal("proof bridge did not protect its remote node socket")
+	}
+	if len(failureStages) != 0 {
+		t.Fatalf("successful proof bridge exchange reported failure stages: %v", failureStages)
 	}
 	if !manager.IsRunning() {
 		t.Fatal("proof bridge stopped after a successful authorized data-plane stream")

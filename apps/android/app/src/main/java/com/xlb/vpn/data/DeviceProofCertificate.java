@@ -1,6 +1,7 @@
 package com.xlb.vpn.data;
 
 import android.util.Base64;
+import android.util.Log;
 
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
@@ -8,6 +9,7 @@ import java.util.Arrays;
 
 /** Ephemeral certificate view over the installation Keystore signer. */
 public final class DeviceProofCertificate implements AutoCloseable {
+    private static final String PROOF_BRIDGE_TAG = "XlbProofBridge";
     private static final Object LOCK = new Object();
     private static final int MAX_CERTIFICATE_BYTES = 8 * 1024;
 
@@ -103,6 +105,18 @@ public final class DeviceProofCertificate implements AutoCloseable {
         synchronized (LOCK) {
             return !closed && nativeProofBridgeRunning();
         }
+    }
+
+    public static void reportNativeProofBridgeFailure(int stage) {
+        if (!com.xlb.vpn.BuildConfig.DEBUG) return;
+        String reason;
+        switch (stage) {
+            case 1: reason = "Node socket protection failed"; break;
+            case 2: reason = "Node TLS or transport connection failed"; break;
+            case 3: reason = "Node rejected the proof connection"; break;
+            default: reason = "Proof connection failed at an unknown stage";
+        }
+        Log.e(PROOF_BRIDGE_TAG, reason);
     }
 
     public synchronized void stopProofBridge() {
