@@ -7,11 +7,14 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -27,6 +30,227 @@ import (
 
 	agent "xlb/node-agent"
 )
+
+type bridgeKMSFixture struct {
+	key *ecdsa.PrivateKey
+}
+
+func (fixture bridgeKMSFixture) GetPublicKey(context.Context, string) (agent.KMSPublicKey, error) {
+	der, err := x509.MarshalPKIXPublicKey(&fixture.key.PublicKey)
+	if err != nil {
+		return agent.KMSPublicKey{}, err
+	}
+	return agent.KMSPublicKey{
+		DER: der, KeySpec: "ECC_NIST_P256", KeyUsage: "SIGN_VERIFY",
+		SigningAlgorithms: []string{"ECDSA_SHA_256"},
+	}, nil
+}
+
+func (fixture bridgeKMSFixture) Sign(_ context.Context, _ string, digest []byte) ([]byte, error) {
+	r, s, err := ecdsa.Sign(rand.Reader, fixture.key, digest)
+	if err != nil {
+		return nil, err
+	}
+	return asn1.Marshal(struct{ R, S *big.Int }{R: r, S: s})
+}
+
+type bridgeNodeCertificateFixture struct {
+	identity agent.NodeTLSIdentity
+}
+
+func (fixture bridgeNodeCertificateFixture) LoadNodeTLSCertificate(context.Context, string) (agent.NodeTLSIdentity, error) {
+	return fixture.identity, nil
+}
+
+func TestProofBridgeCompletesHTTP2MTLSWithKMSBackedNodeSigner(t *testing.T) {
+	const (
+		nodeID   = "node-kms-bridge-test"
+		peerID   = "peer-kms-bridge-test"
+		deviceID = "device-kms-bridge-test"
+		keyARN   = "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"
+	)
+	store, err := agent.OpenPeerStore(filepath.Join(t.TempDir(), "peer-store.json"), nodeID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deviceKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devicePublicDER, err := x509.MarshalPKIXPublicKey(&deviceKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprintValue := sha256.Sum256(devicePublicDER)
+	peerRequest := agent.EnsurePeerRequest{
+		NodeID: nodeID, PeerID: peerID, EntitlementID: "entitlement-kms-bridge-test",
+		RequestID: "request-kms-bridge-test", Generation: 1, DeviceID: deviceID,
+		DeviceName:              "KMS signer integration test",
+		DevicePublicKey:         base64.RawURLEncoding.EncodeToString(devicePublicDER),
+		DeviceKeyFingerprint:    hex.EncodeToString(fingerprintValue[:]),
+		DeviceBindingGeneration: 1, PeerGeneration: 1, DeviceGeneration: 1,
+		SubscriptionID: "subscription-kms-bridge-test", SubscriptionToken: "local-only-token",
+		SubscriptionGeneration: 1, ExpiresAt: time.Now().Add(time.Hour).UTC(), Credential: "local-only-credential",
+	}
+	if _, err := store.EnsurePeer(peerRequest); err != nil {
+		t.Fatal(err)
+	}
+	plane, err := agent.NewDataPlane(store, newLocalEchoDialer(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	caTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(501), Subject: pkix.Name{CommonName: "KMS bridge fixture CA"},
+		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), IsCA: true,
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCertificate, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(502), Subject: pkix.Name{CommonName: "127.0.0.1"},
+		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, BasicConstraintsValid: true,
+	}
+	serverDER, err := x509.CreateCertificate(rand.Reader, serverTemplate, caCertificate, &serverKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootPool := x509.NewCertPool()
+	rootPool.AddCert(caCertificate)
+	identitySource, err := agent.NewKMSNodeTLSIdentitySource(
+		bridgeKMSFixture{key: serverKey},
+		bridgeNodeCertificateFixture{identity: agent.NodeTLSIdentity{
+			Certificate: tls.Certificate{Certificate: [][]byte{serverDER, caDER}},
+			ClientCAs:   rootPool,
+		}},
+		map[string]string{nodeID: keyARN}, time.Second,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverIdentity, err := agent.LoadNodeTLSIdentity(context.Background(), nodeID, identitySource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := agent.NewDataPlaneServerWithNodeTLSIdentity("127.0.0.1:0", serverIdentity.Certificate, plane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remoteStatus atomic.Int32
+	baseHandler := server.Handler
+	server.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		capture := &statusTrackingResponseWriter{ResponseWriter: writer}
+		baseHandler.ServeHTTP(capture, request)
+		remoteStatus.Store(int32(capture.statusCode))
+	})
+	remoteListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(tls.NewListener(remoteListener, server.TLSConfig)) }()
+	t.Cleanup(func() {
+		_ = server.Close()
+		select {
+		case <-serverDone:
+		case <-time.After(time.Second):
+			t.Error("KMS-backed Node Agent data-plane server did not stop")
+		}
+	})
+
+	deviceCertificate, err := agent.NewDeviceCertificate(agent.DeviceCertificateIdentity{
+		NodeID: nodeID, PeerID: peerID, DeviceID: deviceID,
+		SubscriptionID: peerRequest.SubscriptionID, SubscriptionGeneration: peerRequest.SubscriptionGeneration,
+		PeerGeneration: peerRequest.PeerGeneration, DeviceGeneration: peerRequest.DeviceGeneration,
+	}, deviceKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failureStages := make(chan FailureStage, 4)
+	proxy, err := New(Config{
+		ListenAddress: "127.0.0.1:0", RemoteURL: "https://" + remoteListener.Addr().String(),
+		ServerRoots: rootPool, DeviceCertificate: deviceCertificate,
+		OnFailure: func(stage FailureStage) { failureStages <- stage },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- proxy.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = proxy.Close()
+		select {
+		case <-serveDone:
+		case <-time.After(time.Second):
+			t.Error("proof bridge listener did not stop")
+		}
+	})
+
+	connection, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := connection.Write([]byte{5, 1, 0}); err != nil {
+		t.Fatal(err)
+	}
+	var methodReply [2]byte
+	if _, err := io.ReadFull(connection, methodReply[:]); err != nil || methodReply != [2]byte{5, 0} {
+		t.Fatalf("SOCKS greeting reply=%v err=%v", methodReply, err)
+	}
+	host := []byte("echo.test")
+	request := append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
+	request = append(request, 1, 187)
+	if _, err := connection.Write(request); err != nil {
+		t.Fatal(err)
+	}
+	var reply [10]byte
+	if _, err := io.ReadFull(connection, reply[:]); err != nil {
+		t.Fatal(err)
+	}
+	if reply[1] != 0 {
+		select {
+		case stage := <-failureStages:
+			t.Fatalf("KMS-backed Node Agent rejected CONNECT at proof bridge stage %d, remote HTTP status %d", stage, remoteStatus.Load())
+		default:
+			t.Fatalf("KMS-backed Node Agent returned SOCKS reply %d without a bridge failure stage", reply[1])
+		}
+	}
+	payload := []byte("KMS-backed TLS 1.3 mutual bridge payload")
+	if _, err := connection.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	response := make([]byte, len(payload))
+	if _, err := io.ReadFull(connection, response); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(response, payload) {
+		t.Fatalf("bridge response %q, want %q", response, payload)
+	}
+}
 
 func TestClassifyRemoteTransportFailureUsesOnlyCoarseStage(t *testing.T) {
 	tests := []struct {

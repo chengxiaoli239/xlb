@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**12:44 M6 本地 KMS-style TLS/HTTP2 bridge fixture**：fake in-memory KMS signer 经 `KMSNodeTLSIdentitySource` 驱动 Node Agent TLS 1.3/HTTP2 mTLS server，proof bridge SOCKS→echo 成功；Node Agent race 234 passed。该验证不包含真实 KMS API、Android Keystore 或公网上的 HAProxy ingress，不能覆盖此前 stage 8 EOF。下一步先比较实际 KMS certificate/provider 与隔离包、转发配置，判断是否有确切待修点后再安排隔离验证；不直接重建节点。
+
 **12:14 M6 stage 8 最后复测与回收（未通过）**：同一窗口的 Android Debug 日志分到 stage 8（对端在 TLS/HTTP setup 前关闭），Node Agent journal 同时记 TLS handshake EOF；未见 signer/certificate/alert/dial/Agent rejection 子类。无 TUN egress/revoke/final-byte。TTL 已终止实例；精确栈 waiter 与 inventory 确认 CloudFormation/EC2/EBS/ENI/SG/Scheduler 全回收，AVD 和转发关闭。总放行仍 5/12。下一步先做本机 KMS TLS leaf + Android signer 的最小 fixture，未定位 server/client close 方之前不创建下一个节点。
 
 **11:50 M6 远端早关连接分类补齐（离线通过）**：stage 2 + Agent TLS EOF 仍留下 TCP dial、TLS peer verification、TLS alert 或 EOF 几类可能。新增 stage 8 EOF 分类和 peer cert/TLS alert/dial 分类；Node Agent race 233、JDK 21 Android Debug/AndroidTest/JVM/lint 通过。新阶段尚未远端执行。现有 `m6diag1` TTL 到 `04:05:28Z`；只更新 binary 并做最后一次同窗 AVD 复测，之后立即回收。
