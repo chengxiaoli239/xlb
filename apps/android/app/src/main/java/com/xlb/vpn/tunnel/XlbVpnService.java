@@ -63,7 +63,8 @@ public final class XlbVpnService extends VpnService {
     private static final long MEMBER_HEALTH_CHECK_INTERVAL_MILLIS = 10_000;
     private static final int MEMBER_HEALTH_FAILURE_THRESHOLD = 2;
     private static final long ISOLATED_MEMBER_HEALTH_CHECK_INTERVAL_MILLIS = 1_000;
-    private static final long REMOTE_NODE_ACCEPTANCE_HEALTH_CHECK_INTERVAL_MILLIS = 60_000;
+    // Keep the isolated remote acceptance bounded so its revoke assertion can observe fail-closed cleanup.
+    private static final long REMOTE_NODE_ACCEPTANCE_HEALTH_CHECK_INTERVAL_MILLIS = 1_000;
     static final long TUNNEL_START_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(20);
     private static final String[] PROBE_URLS = {
             "https://www.gstatic.com/generate_204",
