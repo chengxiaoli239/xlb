@@ -18,7 +18,7 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
-**18:58 Android proof bridge test teardown race 修复 + CI 复验**：修复提交 `413754a` 的 hosted CI `46254722477` 全部 jobs success。此前 Android native job 在 `TempDir` 清理时偶发 Node Agent peer-store 仍被 HTTP/2 `ConnState` 写入；cleanup 已改为先停止 bridge manager、关闭 server、等待连接关闭/disconnect。目标 race 用例本机 `-count=100` 全通过、相关 Go race/vet/build 通过。该修复只涉及 test fixture，不增加 M6/首发放行门；首发 5/12（42%）。
+**18:58 Android proof bridge test teardown race 修复 + CI 复验**：修复提交 `413754a` 的 hosted CI `46254722477` 全部 jobs success。此前 Android native job 在 `TempDir` 清理时偶发 Node Agent peer-store 仍被 HTTP/2 `ConnState` 写入；cleanup 已改为先停止 bridge manager、关闭 server、等待连接关闭/disconnect。目标 race 用例本机 `-count=100` 全通过、相关 Go race/vet/build 通过。随后 `ec885ae` 文档状态提交对应 CI `46255005614` 8/8 jobs success，覆盖 Laravel、MySQL/PostgreSQL、Android native/SBOM、Node Agent race、ops 与 provenance。该修复只涉及 test fixture，不增加 M6/首发放行门；首发 5/12（42%）。
 
 **18:43 M6 远端 Android TUN/revoke 诊断验收**：首轮未通过定位到本机 direct egress 为 `170.178.173.10`，而临时安全组误设代理 egress `67.21.77.249/32`；切换为唯一 direct `/32` 后，同一单 AVD harness 通过，覆盖 Keystore proof、`confirmed_test` provisioning、TLS passthrough、TUN egress、非零最终用量和 revoke 关闭；Node status 返回 `0/3`。TCP 只采 SYN/FIN/RST 包头，Node→HAProxy→客户端的若干流先后关闭可见；不能据此声称生产断流或长期稳定。Node Lab 栈、EC2、卷、ENI、安全组、Scheduler、SSM sessions 均清理；账单最终结算未知。总门仍 5/12（42%）；双真机/真实会员 profile/生产 trust mapping 仍是 M6 放行缺口。
 
