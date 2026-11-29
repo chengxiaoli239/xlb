@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +32,10 @@ import (
 )
 
 const liveAcceptanceFlag = "XLB_LIVE_NODE_ACCEPTANCE"
+
+var liveAcceptanceNodeIDPattern = regexp.MustCompile(
+	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
+)
 
 type liveAcceptanceConfig struct {
 	nodeID        string
@@ -168,8 +173,8 @@ func readLiveAcceptanceConfig(t *testing.T) liveAcceptanceConfig {
 }
 
 func validateLiveAcceptanceConfig(config liveAcceptanceConfig) error {
-	if !strings.HasPrefix(config.nodeID, "xlb-lab-") {
-		return errors.New("live acceptance node ID must start with xlb-lab-")
+	if !liveAcceptanceNodeIDPattern.MatchString(config.nodeID) {
+		return errors.New("live acceptance node ID must be a UUID protocol identity")
 	}
 	for _, endpoint := range []struct {
 		name string
@@ -196,7 +201,7 @@ func validateLiveAcceptanceConfig(config liveAcceptanceConfig) error {
 
 func TestLiveAcceptanceConfigRejectsNonLoopbackTargets(t *testing.T) {
 	config := liveAcceptanceConfig{
-		nodeID: "xlb-lab-unit-test", controlURL: "https://localhost:19443", controlDial: "127.0.0.1:19443",
+		nodeID: "3059a822-1e3c-4308-81f5-a9503994a5e0", controlURL: "https://localhost:19443", controlDial: "127.0.0.1:19443",
 		dataURL: "https://localhost:19444", dataDial: "127.0.0.1:19444", expectedSlots: 3,
 	}
 	if err := validateLiveAcceptanceConfig(config); err != nil {
@@ -210,6 +215,11 @@ func TestLiveAcceptanceConfigRejectsNonLoopbackTargets(t *testing.T) {
 	config.dataDial = "198.51.100.10:19444"
 	if err := validateLiveAcceptanceConfig(config); err == nil {
 		t.Fatal("non-loopback data dial target was accepted")
+	}
+	config.dataDial = "127.0.0.1:19444"
+	config.nodeID = "xlb-lab-usw2"
+	if err := validateLiveAcceptanceConfig(config); err == nil {
+		t.Fatal("CloudFormation-style stack label was accepted as a protocol node UUID")
 	}
 }
 
