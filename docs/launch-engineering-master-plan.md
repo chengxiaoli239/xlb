@@ -18,6 +18,8 @@
 
 ### 0.1 当前完成度与工作队列（2026-11-29）
 
+**15:35 PHP quota mTLS identity contract audit**：确认 PHP `AuthenticateNodeAgentCertificate` 已做叶证书 SHA-256→唯一 node row 绑定，并要求数据库节点为非测试、available、healthy；local Go TLS 1.3/mTLS→PHP CGI integration 和证书轮换负例均覆盖，定向 2/2、32 assertions。剩余工作是生产反向代理对 node client cert 的验证/`SSL_CLIENT_*` 可信传递、真实 CA/证书与指纹的配置匹配，不是另写 PHP fingerprint mapper。两条 mTLS 信任方向分别是 PHP→Agent 的控制面 client cert/Agent client CA，以及 Agent→PHP quota ingress 的 node cert/DB fingerprint。总门仍 5/12（42%），需真实节点与获批 ingress 配置后验收。
+
 **15:24 Node Agent production peer-state path guard**：production startup 在加载 peer store/KMS 前验证 state path 为绝对规范路径，父目录由 root/服务 UID 所有且不向 group/other 开放写入；已有 state、store lock、process lock 只能为安全 regular file。新增 symlink/权限/启动顺序负例；Node Agent `go test -race ./...`、`go vet ./...`、`go build ./...` 全通过。生产状态目录须由部署预创建；没有真实节点或 AWS 调用，不构成 production startup acceptance。Android/首发总门仍 2/3 与 5/12（42%）。
 
 **15:09 首发候选预检**：最新主线 CI `46236388304` 全部 8 jobs success；GitHub release Environment 的 reviewer/main allowlist preflight 通过，但环境 secrets 与 variables 名称清单均为空，signed candidate 缺 release keystore/password/alias/API origin。当前 ADB 没有在线设备。总门保持 5/12（42%）；模块门 Android/M6 2/3、Web/API+支付 1/2、Node Agent 1/2、发布运维 1/3。用户动作：在 `android-release-candidate` Environment 中安全配置 4 项签名 secrets 与 `XLB_ANDROID_RELEASE_API_BASE_URL` variable；不要发送值到聊天或提交仓库。真实节点/双设备、商户沙箱、合规和 staging 材料仍各自未齐；AI 继续离线工作。
