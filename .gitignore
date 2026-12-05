@@ -14,5 +14,6 @@ ops/.state/
 .gradle/
 local.properties
 **/build/
+apps/node-agent/node-lab-certificates
 .playwright-cli/
 /output/
