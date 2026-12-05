@@ -202,6 +202,8 @@ public final class RemoteNodeAgentMemberTunInstrumentedTest {
             assertTrue(XlbVpnService.currentTunnelIsMember());
             assertEquals("isolated route must not publish production CONNECTED", 0, connectedStates.get());
 
+            assertProofBridgeLocalLoopbackReachable();
+
             String egressIp = fetchEgressIp(vpnNetwork, egressProbeIPv4);
             assertTrue("node egress response was not an IPv4 address: " + egressIp,
                     Pattern.matches("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$", egressIp));
@@ -421,6 +423,17 @@ public final class RemoteNodeAgentMemberTunInstrumentedTest {
                 output.flush();
                 return readHttpStatusBody(tls.getInputStream());
             }
+        }
+    }
+
+    private static void assertProofBridgeLocalLoopbackReachable() throws Exception {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("127.0.0.1", 17890), 2_000);
+            socket.setSoTimeout(2_000);
+            socket.getOutputStream().write(new byte[]{5, 1, 2});
+            socket.getOutputStream().flush();
+            assertArrayEquals("local proof bridge SOCKS listener did not negotiate username/password",
+                    new byte[]{5, 2}, readBytes(socket.getInputStream(), 2));
         }
     }
 
