@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Payments\PaymentProviderFactory;
 use App\Payments\PersistentPaymentEventLedger;
-use App\Payments\PersistentSandboxPaymentProvider;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -20,8 +20,12 @@ class SandboxProviderWebhookController extends Controller
         }
 
         try {
-            $provider = new PersistentSandboxPaymentProvider((string) config('app.key'), $ledger);
-            $event = $provider->verifyWebhook($request->getContent(), [
+            $factory = new PaymentProviderFactory([
+                'provider' => config('payments.provider'),
+                'app_key' => config('app.key'),
+                'crossallpay' => config('payments.crossallpay'),
+            ]);
+            $event = $factory->make($ledger)->verifyWebhook($request->getContent(), [
                 'X-Sandbox-Timestamp' => (string) $request->header('X-Sandbox-Timestamp', ''),
                 'X-Sandbox-Signature' => (string) $request->header('X-Sandbox-Signature', ''),
             ], now()->utc()->toDateTimeImmutable());

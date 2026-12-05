@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Payments\MerchantOrder;
+use App\Payments\PaymentProviderFactory;
 use App\Payments\PersistentPaymentEventLedger;
-use App\Payments\PersistentSandboxPaymentProvider;
 use App\Services\SandboxPaymentProcessor;
 use App\Services\SubscriptionCredentialService;
 use App\Services\TestOrderLifecycle;
@@ -31,8 +31,12 @@ class SandboxPaymentController extends Controller
                 return response()->json(['error' => ['code' => 'invalid_transition']], 409);
             }
 
-            $provider = new PersistentSandboxPaymentProvider((string) config('app.key'), $ledger);
-            $session = $provider->createPayment(new MerchantOrder(
+            $factory = new PaymentProviderFactory([
+                'provider' => config('payments.provider'),
+                'app_key' => config('app.key'),
+                'crossallpay' => config('payments.crossallpay'),
+            ]);
+            $session = $factory->make($ledger)->createPayment(new MerchantOrder(
                 $order->id,
                 (int) $order->total_cents,
                 'CNY',
